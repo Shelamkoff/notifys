@@ -20,6 +20,7 @@ export declare class Notifier {
     removeFirst(): void;
     removeLast(): void;
     destroy(): void;
+    private destroyNotification;
     private createNotification;
     private detach;
     private assertActive;

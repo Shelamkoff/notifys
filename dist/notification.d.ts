@@ -1,4 +1,5 @@
 import type { INotification, NormalizedNotificationOptions, NotificationOptions, OnRemovedHandler } from './types.js';
+export declare function setNotifierRemovalHandler(notification: INotification, handler: OnRemovedHandler | undefined): void;
 export declare class Notification implements INotification {
     protected readonly _options: Readonly<NormalizedNotificationOptions>;
     protected _element: HTMLElement | undefined;
@@ -6,9 +7,9 @@ export declare class Notification implements INotification {
     private state;
     private lifetimeTimer;
     private exitFallbackTimer;
+    private appearFrame;
     private remainingMs;
     private deadline;
-    private paused;
     constructor(options: NotificationOptions);
     get options(): Readonly<NotificationOptions>;
     get element(): HTMLElement | undefined;
@@ -25,9 +26,11 @@ export declare class Notification implements INotification {
     protected doRender(): HTMLElement;
     private startLifetime;
     private armLifetimeTimer;
+    private scheduleLifetimeTimeout;
     private clearLifetimeTimer;
     private clearExitFallbackTimer;
     private applyAppearAnimation;
+    private clearAppearFrame;
     private configureAccessibility;
     private finalizeRemoval;
 }

@@ -26,6 +26,19 @@ import {Notifier, Position} from 'notifys';
 const notifier = new Notifier(Position.topRight);
 ```
 
+## Notifier API
+
+| Member | Behavior |
+| --- | --- |
+| `new Notifier(position?)` | Adds a container to `document.body`. The default is `Position.topCenter`. |
+| `simple`, `info`, `success`, `warning`, `error` | Accept a message string or `NotificationOptions` and return the notification handle. |
+| `notify(notification)` | Renders an `INotification` and returns it. |
+| `firstNotify`, `lastNotify` | Return the first or last queued notification, or `null` for an empty queue. |
+| `remove(notification)`, `removeByIndex(index)` | Close a queued notification by handle or zero-based index. |
+| `removeFirst()`, `removeLast()`, `removeAll()` | Close the indicated notifications. |
+| `setPosition(position)` | Moves the container and its notifications. |
+| `destroy()` | Cancels timers and animations, clears the queue, and removes the container. |
+
 ## Options
 
 ```ts
@@ -39,9 +52,9 @@ notifier.success({
 });
 ```
 
-`duration` is optional and defaults to `3000`. Set it to `0` to keep a notification open until it is closed manually.
+`duration` is in milliseconds and defaults to `3000`. Set it to `0` to keep a notification open until it is closed manually. `showProgress` and `pauseOnHover` default to `true`. A notification also pauses while it contains keyboard focus.
 
-Animations are optional. Animation names are compatible with animate.css class names with or without the `animate__` prefix. If the animation CSS is missing, notifys still guarantees DOM cleanup.
+`classes` adds CSS classes to the notification. `appearAnimation` and `disappearAnimation` accept animate.css names with or without the `animate__` prefix. Load the animation stylesheet separately when using those classes. Reduced-motion preferences suppress animation and the progress indicator.
 
 ## Expanded notifications and actions
 
@@ -68,9 +81,7 @@ notifier.warning({
 
 ## HTML content
 
-Messages are rendered as text by default. This avoids accidentally injecting untrusted HTML.
-
-If the message is trusted and HTML rendering is intentional, opt in explicitly:
+Messages render as text by default. Use `allowHtml: true` for a trusted HTML message.
 
 ```ts
 notifier.info({
@@ -79,7 +90,7 @@ notifier.info({
 });
 ```
 
-Custom `icon` values are also inserted as trusted SVG/HTML. Do not pass unsanitized user input to `icon` or to an `allowHtml` message.
+The `icon` option accepts trusted SVG or HTML.
 
 ## Custom notifications
 
@@ -98,49 +109,4 @@ notifier.notify(notification);
 
 A `Notification` instance is single-use and can only be rendered once.
 
-## Queue management
-
-```ts
-notifier.firstNotify;
-notifier.lastNotify;
-
-notifier.removeFirst();
-notifier.removeLast();
-notifier.removeAll();
-notifier.setPosition('bottom-right');
-```
-
-## SPA cleanup
-
-Call `destroy()` when the notifier belongs to a component/application scope that is being unmounted:
-
-```ts
-notifier.destroy();
-```
-
-`destroy()` cancels active timers, releases notifications, clears the queue, and removes the container from the DOM.
-
-## Performance
-
-notifys does not poll progress every 10 ms. Each timed notification uses one timeout, while the progress indicator is compositor-friendly CSS `transform` animation. Hover pause stops both the timeout and progress animation.
-
-## Migration from 1.x
-
-Version 2 intentionally tightens a few behaviours:
-
-- `message` is text by default; use `allowHtml: true` for trusted HTML.
-- invalid positions and negative/non-finite durations throw early.
-- a `Notification` instance may only be mounted once.
-- caller-owned options are never mutated.
-- `destroy()` is available for deterministic SPA cleanup.
-- the old root and `*.min.*` file paths remain compatibility shims, but new code should use the package exports shown above.
-
-## Development
-
-```bash
-npm run typecheck
-npm test
-npm pack --dry-run
-```
-
-The package has no runtime dependencies.
+Use `notification.element` to access the rendered element and `notification.options` to read its options. Set `notification.onRemoved` to run a callback after it is removed from the queue.

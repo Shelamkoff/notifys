@@ -1,6 +1,18 @@
-import {CLOSE_ICON, NotificationClass} from './icons.js';
+import {createCloseIcon, createDefaultIcon, NotificationClass} from './icons.js';
 import type {INotification, LifecycleState, NormalizedNotificationOptions, NotificationOptions, OnRemovedHandler} from './types.js';
 import {ANIMATION_FALLBACK_BUFFER_MS, maximumAnimationTime, normalizeAnimationName, normalizeDuration, now} from './utils.js';
+
+const MAX_TIMEOUT_MS = 2_147_483_647;
+const notifierRemovalHandlers = new WeakMap<Notification, OnRemovedHandler>();
+
+export function setNotifierRemovalHandler(notification: INotification, handler: OnRemovedHandler | undefined): void {
+    if (notification instanceof Notification) {
+        if (handler) notifierRemovalHandlers.set(notification, handler);
+        else notifierRemovalHandlers.delete(notification);
+    } else {
+        notification.onRemoved = handler;
+    }
+}
 
 export class Notification implements INotification {
     protected readonly _options: Readonly<NormalizedNotificationOptions>;
@@ -10,9 +22,9 @@ export class Notification implements INotification {
     private state: LifecycleState = 'idle';
     private lifetimeTimer: number | undefined;
     private exitFallbackTimer: number | undefined;
+    private appearFrame: number | undefined;
     private remainingMs = 0;
     private deadline = 0;
-    private paused = false;
 
     constructor(options: NotificationOptions) {
         this._options = Object.freeze({
@@ -41,18 +53,27 @@ export class Notification implements INotification {
     render(): HTMLElement {
         if (this.state !== 'idle') throw new Error('A Notification instance can only be rendered once.');
 
-        const element = this.doRender();
-        this._element = element;
-        this.state = 'visible';
+        this.state = 'rendering';
+        let element: HTMLElement;
+        let progressBar: HTMLElement | null;
+        try {
+            element = this.doRender();
+            if (this.state !== 'rendering') return element;
 
-        if (this._options.classes) {
-            element.classList.add(...this._options.classes.split(/\s+/).filter(Boolean));
+            if (this._options.classes) {
+                element.classList.add(...this._options.classes.split(/\s+/).filter(Boolean));
+            }
+            progressBar = this.renderProgressBar();
+            if (progressBar) element.appendChild(progressBar);
+            this.configureAccessibility(element);
+        } catch (error) {
+            if (this.state === 'rendering') this.state = 'idle';
+            throw error;
         }
 
-        const progressBar = this.renderProgressBar();
-        if (progressBar) element.appendChild(progressBar);
-
-        this.configureAccessibility(element);
+        if (this.state !== 'rendering') return element;
+        this._element = element;
+        this.state = 'visible';
         this.applyAppearAnimation(element);
         this.startLifetime(element, progressBar);
         return element;
@@ -62,6 +83,7 @@ export class Notification implements INotification {
         if (this.state === 'closing' || this.state === 'closed') return;
 
         this.clearLifetimeTimer();
+        this.clearAppearFrame();
         this.state = 'closing';
         const element = this._element;
 
@@ -91,9 +113,6 @@ export class Notification implements INotification {
     }
 
     destroy(): void {
-        if (this.state === 'closed') return;
-        this.clearLifetimeTimer();
-        this.clearExitFallbackTimer();
         this.finalizeRemoval();
     }
 
@@ -146,7 +165,9 @@ export class Notification implements INotification {
 
         const element = document.createElement('div');
         element.classList.add('notify__icon__wrapper');
-        element.innerHTML = this._options.icon;
+        const defaultIcon = createDefaultIcon(this._options.icon);
+        if (defaultIcon) element.appendChild(defaultIcon);
+        else element.innerHTML = this._options.icon;
         return element;
     }
 
@@ -155,7 +176,7 @@ export class Notification implements INotification {
         element.type = 'button';
         element.classList.add('btn-close');
         element.setAttribute('aria-label', 'Close notification');
-        element.innerHTML = CLOSE_ICON;
+        element.appendChild(createCloseIcon());
         return element;
     }
 
@@ -171,33 +192,63 @@ export class Notification implements INotification {
 
         this.remainingMs = this._options.duration;
         this.armLifetimeTimer();
-        if (!this._options.pauseOnHover) return;
 
-        element.addEventListener('mouseenter', () => {
-            if (this.state !== 'visible' || this.paused) return;
-            this.paused = true;
-            this.remainingMs = Math.max(0, this.deadline - now());
-            this.clearLifetimeTimer();
-            if (progressBar) progressBar.style.animationPlayState = 'paused';
-        });
-
-        element.addEventListener('mouseleave', () => {
-            if (this.state !== 'visible' || !this.paused) return;
-            this.paused = false;
+        let hovered = false;
+        let focused = false;
+        const updatePause = (): void => {
+            if (this.state !== 'visible') return;
+            if (hovered || focused) {
+                if (this.lifetimeTimer === undefined) return;
+                this.remainingMs = Math.max(0, this.deadline - now());
+                this.clearLifetimeTimer();
+                if (progressBar) progressBar.style.animationPlayState = 'paused';
+                return;
+            }
+            if (this.lifetimeTimer !== undefined) return;
             if (progressBar) progressBar.style.animationPlayState = 'running';
             if (this.remainingMs <= 0) this.unsetElement();
             else this.armLifetimeTimer();
+        };
+
+        if (this._options.pauseOnHover) {
+            element.addEventListener('mouseenter', () => {
+                hovered = true;
+                updatePause();
+            });
+            element.addEventListener('mouseleave', () => {
+                hovered = false;
+                updatePause();
+            });
+        }
+
+        element.addEventListener('focusin', () => {
+            focused = true;
+            updatePause();
+        });
+        element.addEventListener('focusout', event => {
+            if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return;
+            focused = false;
+            updatePause();
         });
     }
 
     private armLifetimeTimer(): void {
         this.clearLifetimeTimer();
         this.deadline = now() + this.remainingMs;
+        this.scheduleLifetimeTimeout(this.remainingMs);
+    }
+
+    private scheduleLifetimeTimeout(delay: number): void {
         this.lifetimeTimer = window.setTimeout(() => {
             this.lifetimeTimer = undefined;
+            const remaining = delay > MAX_TIMEOUT_MS ? this.deadline - now() : 0;
+            if (remaining > 0) {
+                this.scheduleLifetimeTimeout(remaining);
+                return;
+            }
             this.remainingMs = 0;
             this.unsetElement();
-        }, this.remainingMs);
+        }, Math.min(delay, MAX_TIMEOUT_MS));
     }
 
     private clearLifetimeTimer(): void {
@@ -217,9 +268,16 @@ export class Notification implements INotification {
         if (!animation) return;
 
         element.classList.add('animate__animated');
-        requestAnimationFrame(() => {
+        this.appearFrame = requestAnimationFrame(() => {
+            this.appearFrame = undefined;
             if (this.state === 'visible' && this._element === element) element.classList.add(animation);
         });
+    }
+
+    private clearAppearFrame(): void {
+        if (this.appearFrame === undefined) return;
+        cancelAnimationFrame(this.appearFrame);
+        this.appearFrame = undefined;
     }
 
     private configureAccessibility(element: HTMLElement): void {
@@ -237,13 +295,17 @@ export class Notification implements INotification {
 
         this.clearLifetimeTimer();
         this.clearExitFallbackTimer();
+        this.clearAppearFrame();
         const element = this._element;
         this._element = undefined;
         this.state = 'closed';
         element?.remove();
 
+        const notifyOwner = notifierRemovalHandlers.get(this);
+        notifierRemovalHandlers.delete(this);
         const onRemoved = this._onRemoved;
         this._onRemoved = undefined;
+        notifyOwner?.(this);
         onRemoved?.(this);
     }
 }

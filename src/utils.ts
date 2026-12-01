@@ -64,15 +64,24 @@ export function maximumAnimationTime(element: HTMLElement): number {
     if (typeof getComputedStyle !== 'function') return 0;
 
     const style = getComputedStyle(element);
+    if (style.animationName === 'none') return 0;
+
+    const names = style.animationName.split(',');
     const durations = style.animationDuration.split(',').map(parseCssTime);
     const delays = style.animationDelay.split(',').map(parseCssTime);
-    const length = Math.max(durations.length, delays.length);
+    const iterations = style.animationIterationCount.split(',').map(value => {
+        const count = Number(value);
+        // Infinite animations still need to release their notification.
+        return Number.isFinite(count) ? count : 1;
+    });
     let max = 0;
 
-    for (let index = 0; index < length; index += 1) {
+    for (const [index, name] of names.entries()) {
+        if (name.trim() === 'none') continue;
         const duration = durations[index % durations.length] ?? 0;
         const delay = delays[index % delays.length] ?? 0;
-        max = Math.max(max, duration + delay);
+        const count = iterations[index % iterations.length] ?? 1;
+        max = Math.max(max, duration * count + delay);
     }
 
     return max;

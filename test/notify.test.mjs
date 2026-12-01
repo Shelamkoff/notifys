@@ -78,6 +78,13 @@ class FakeElement {
         this.parentElement?.removeChild(this);
     }
 
+    contains(element) {
+        for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
+            if (ancestor === this) return true;
+        }
+        return false;
+    }
+
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }
@@ -101,22 +108,33 @@ class FakeElement {
     }
 }
 
+let computedAnimationName = 'fadeOut';
 let computedAnimationDuration = '0s';
 let computedAnimationDelay = '0s';
+let computedAnimationIterationCount = '1';
 
 function installDom() {
     const body = new FakeElement('body');
     globalThis.window = globalThis;
+    globalThis.Node = FakeElement;
     globalThis.document = {
         body,
         createElement(tagName) {
             return new FakeElement(tagName);
         },
+        createElementNS(namespace, tagName) {
+            const element = new FakeElement(tagName);
+            element.namespaceURI = namespace;
+            return element;
+        },
     };
     globalThis.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 0);
+    globalThis.cancelAnimationFrame = frame => clearTimeout(frame);
     globalThis.getComputedStyle = () => ({
+        animationName: computedAnimationName,
         animationDuration: computedAnimationDuration,
         animationDelay: computedAnimationDelay,
+        animationIterationCount: computedAnimationIterationCount,
     });
 }
 
@@ -132,8 +150,10 @@ function findByClass(element, className) {
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 beforeEach(() => {
+    computedAnimationName = 'fadeOut';
     computedAnimationDuration = '0s';
     computedAnimationDelay = '0s';
+    computedAnimationIterationCount = '1';
     installDom();
 });
 
@@ -198,6 +218,18 @@ test('arbitrary durations close without polling or exact-zero assumptions', asyn
     notifier.destroy();
 });
 
+test('a duration beyond the platform timer limit stays visible', async () => {
+    const notifier = new Notifier();
+    const notification = notifier.simple({message: 'Long duration', duration: 2_147_483_648});
+
+    try {
+        await delay(25);
+        assert.equal(notifier.firstNotify, notification);
+    } finally {
+        notifier.destroy();
+    }
+});
+
 test('pauseOnHover suspends and resumes both lifetime and progress state', async () => {
     const notifier = new Notifier();
     const notification = notifier.simple({message: 'pause', duration: 35, pauseOnHover: true});
@@ -219,6 +251,31 @@ test('pauseOnHover suspends and resumes both lifetime and progress state', async
     notifier.destroy();
 });
 
+test('a timed notification stays open while focus moves between its controls', t => {
+    t.mock.timers.enable();
+    const notifier = new Notifier();
+    const action = document.createElement('button');
+    const notification = notifier.simple({
+        message: 'Keep access to the action',
+        duration: 300,
+        pauseOnHover: false,
+        renderActions: () => action,
+    });
+    const element = notification.element;
+    const progress = findByClass(element, 'notify__progress');
+
+    element.dispatchEvent({type: 'focusin'});
+    element.dispatchEvent({type: 'focusout', relatedTarget: action});
+    t.mock.timers.tick(450);
+    assert.equal(notifier.firstNotify, notification);
+    assert.equal(progress.style.animationPlayState, 'paused');
+
+    element.dispatchEvent({type: 'focusout', relatedTarget: document.body});
+    t.mock.timers.tick(450);
+    assert.equal(notifier.firstNotify, null);
+    notifier.destroy();
+});
+
 test('exit cleanup does not depend on requestAnimationFrame', async () => {
     globalThis.requestAnimationFrame = () => 0;
     const notifier = new Notifier();
@@ -234,6 +291,22 @@ test('exit cleanup does not depend on requestAnimationFrame', async () => {
     assert.equal(notification.element, undefined);
     assert.equal(notifier.firstNotify, null);
     notifier.destroy();
+});
+
+test('destroy cancels a pending appearance frame', () => {
+    const pending = new Map();
+    globalThis.requestAnimationFrame = callback => {
+        pending.set(1, callback);
+        return 1;
+    };
+    globalThis.cancelAnimationFrame = frame => pending.delete(frame);
+    const notifier = new Notifier();
+    notifier.simple({message: 'Scheduled appearance', duration: 0, appearAnimation: 'fadeIn'});
+
+    assert.equal(pending.size, 1);
+    notifier.destroy();
+
+    assert.equal(pending.size, 0);
 });
 
 test('exit animation has a timeout fallback when animationend never arrives', async () => {
@@ -253,6 +326,37 @@ test('exit animation has a timeout fallback when animationend never arrives', as
     notifier.destroy();
 });
 
+test('exit cleanup waits for all finite animation iterations', t => {
+    t.mock.timers.enable();
+    computedAnimationDuration = '25ms';
+    computedAnimationIterationCount = '3';
+    const notifier = new Notifier();
+    const notification = notifier.simple({message: 'Repeat', duration: 0, disappearAnimation: 'fadeOut'});
+
+    notification.unsetElement();
+    t.mock.timers.tick(100);
+    assert.equal(notifier.firstNotify, notification);
+
+    t.mock.timers.tick(50);
+    assert.equal(notifier.firstNotify, null);
+    notifier.destroy();
+});
+
+test('a configured CSS duration without an animation does not prolong removal', async () => {
+    computedAnimationName = 'none';
+    computedAnimationDuration = '10s';
+    const notifier = new Notifier();
+    const notification = notifier.simple({message: 'Missing animation', duration: 0, disappearAnimation: 'missing'});
+
+    try {
+        notification.unsetElement();
+        await Promise.resolve();
+        assert.equal(notifier.firstNotify, null);
+    } finally {
+        notifier.destroy();
+    }
+});
+
 test('message content is text by default and HTML is explicit opt-in', () => {
     const notifier = new Notifier();
 
@@ -268,11 +372,134 @@ test('message content is text by default and HTML is explicit opt-in', () => {
     notifier.destroy();
 });
 
+test('default notifications render their icons without HTML assignment', () => {
+    const createElement = document.createElement;
+    document.createElement = tagName => {
+        const element = createElement(tagName);
+        Object.defineProperty(element, 'innerHTML', {
+            set() { throw new TypeError('HTML assignment requires TrustedHTML'); },
+        });
+        return element;
+    };
+    const notifier = new Notifier();
+    const notification = notifier.info({message: '<b>literal</b>', duration: 0});
+
+    assert.equal(findByClass(notification.element, 'notify__message').textContent, '<b>literal</b>');
+    const svgNamespace = 'http://www.w3.org/2000/svg';
+    assert.equal(findByClass(notification.element, 'notify__icon__wrapper').children[0].namespaceURI, svgNamespace);
+    assert.equal(findByClass(notification.element, 'btn-close').children[0].namespaceURI, svgNamespace);
+    notifier.destroy();
+});
+
 test('a Notification instance cannot be mounted twice', () => {
     const notification = new Notification({message: 'once', duration: 0});
     notification.render();
     assert.throws(() => notification.render(), /only be rendered once/);
     notification.destroy();
+});
+
+test('a rejected second mount keeps the original notifier in sync', () => {
+    const first = new Notifier();
+    const second = new Notifier();
+    const notification = first.simple({message: 'once', duration: 0});
+
+    assert.throws(() => second.notify(notification), /only be rendered once/);
+    notification.unsetElement();
+
+    assert.equal(first.firstNotify, null);
+    assert.equal(second.firstNotify, null);
+    first.destroy();
+    second.destroy();
+});
+
+test('a custom notification can belong to only one notifier while mounted', () => {
+    const first = new Notifier();
+    const second = new Notifier();
+    let element;
+    let onRemoved;
+    const notification = {
+        options: {message: 'Custom'},
+        get element() { return element; },
+        set onRemoved(handler) { onRemoved = handler; },
+        render() {
+            element ??= document.createElement('div');
+            return element;
+        },
+        unsetElement() {
+            element?.remove();
+            element = undefined;
+            onRemoved?.(this);
+        },
+    };
+
+    try {
+        first.notify(notification);
+        assert.throws(() => first.notify(notification), /only be rendered once/);
+        assert.throws(() => second.notify(notification), /only be rendered once/);
+        assert.equal(document.body.children[0].children[0], notification.element);
+
+        first.remove(notification);
+        assert.equal(first.firstNotify, null);
+        assert.equal(second.notify(notification), notification);
+        assert.equal(second.firstNotify, notification);
+    } finally {
+        first.destroy();
+        second.destroy();
+    }
+});
+
+test('a removal observer can run without replacing the notifier cleanup', () => {
+    const notifier = new Notifier();
+    const notification = notifier.simple({message: 'Observe this', duration: 0});
+    let remaining;
+    let removed;
+    notification.onRemoved = value => {
+        remaining = notifier.firstNotify;
+        removed = value;
+    };
+
+    notification.unsetElement();
+
+    assert.equal(removed, notification);
+    assert.equal(remaining, null);
+    assert.equal(document.body.children[0].children.length, 0);
+    notifier.destroy();
+});
+
+test('an action renderer can close its notification before it is mounted', () => {
+    const notifier = new Notifier();
+    const notification = notifier.warning({
+        message: 'Already resolved',
+        duration: 0,
+        expand: true,
+        renderActions(close) {
+            close();
+            return document.createElement('div');
+        },
+    });
+
+    assert.equal(notification.element, undefined);
+    assert.equal(notifier.firstNotify, null);
+    assert.equal(document.body.children[0].children.length, 0);
+    notifier.destroy();
+});
+
+test('destroying a notifier from an action renderer releases the in-flight notification', () => {
+    const notifier = new Notifier();
+    const earlier = notifier.simple({message: 'Earlier', duration: 0});
+    const notification = notifier.simple({
+        message: 'Unmounting',
+        duration: 0,
+        renderActions() {
+            notifier.destroy();
+            return document.createElement('div');
+        },
+    });
+
+    assert.equal(notification.element, undefined);
+    assert.equal(earlier.element, undefined);
+    assert.equal(notifier.firstNotify, null);
+    assert.equal(document.body.children.length, 0);
 });
 
 test('removal is idempotent', async () => {
@@ -316,4 +543,38 @@ test('destroy immediately releases notifications and container', () => {
     assert.equal(notifier.firstNotify, null);
     assert.equal(document.body.children.length, 0);
     assert.throws(() => notifier.simple('nope'), /destroyed/);
+});
+
+test('destroy finishes cleaning up when a removal observer throws', () => {
+    const notifier = new Notifier();
+    const failure = new Error('removal observer failed');
+    const first = notifier.simple({message: 'Observer', duration: 0});
+    const last = notifier.simple({message: 'Still visible', duration: 0});
+    first.onRemoved = () => { throw failure; };
+
+    assert.throws(() => notifier.destroy(), error => error === failure);
+
+    assert.equal(first.element, undefined);
+    assert.equal(last.element, undefined);
+    assert.equal(notifier.firstNotify, null);
+    assert.equal(document.body.children.length, 0);
+});
+
+test('removeAll still removes other notifications when a removal observer throws', () => {
+    const notifier = new Notifier();
+    const failure = new Error('removal observer failed');
+    const first = notifier.simple({message: 'Observer', duration: 0});
+    const last = notifier.simple({message: 'Still visible', duration: 0});
+    first.onRemoved = () => { throw failure; };
+
+    try {
+        assert.throws(() => notifier.removeAll(), error => error === failure);
+
+        assert.equal(first.element, undefined);
+        assert.equal(last.element, undefined);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(document.body.children[0].children.length, 0);
+    } finally {
+        notifier.destroy();
+    }
 });

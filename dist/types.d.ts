@@ -8,7 +8,7 @@ export declare const Position: {
 };
 export type Position = typeof Position[keyof typeof Position];
 export type OnRemovedHandler = (notification: INotification) => void;
-export type LifecycleState = 'idle' | 'visible' | 'closing' | 'closed';
+export type LifecycleState = 'idle' | 'rendering' | 'visible' | 'closing' | 'closed';
 export interface NotificationOptions {
     message: string;
     renderActions?: ((close: () => void) => HTMLElement) | undefined;

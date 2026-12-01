@@ -1,8 +1,22 @@
 import { NotificationClass, NotificationTypesIcon } from './icons.js';
 import { ExpandedNotification } from './expanded-notification.js';
-import { Notification } from './notification.js';
+import { Notification, setNotifierRemovalHandler } from './notification.js';
 import { Position } from './types.js';
 import { assertPosition, mergeClasses, withDefaultIcon } from './utils.js';
+const mounts = new WeakMap();
+function closeNotifications(notifications, close) {
+    const failures = [];
+    for (const notification of notifications) {
+        try {
+            close(notification);
+        }
+        catch (error) {
+            failures.push(error);
+        }
+    }
+    if (failures.length > 0)
+        throw failures[0];
+}
 export class Notifier {
     queue = [];
     position;
@@ -48,17 +62,46 @@ export class Notifier {
     }
     notify(notification) {
         this.assertActive();
+        if (mounts.has(notification))
+            throw new Error('A Notification instance can only be rendered once at a time.');
+        const detach = () => {
+            if (mounts.get(notification) !== detach)
+                return;
+            mounts.delete(notification);
+            this.detach(notification);
+        };
+        mounts.set(notification, detach);
         let element;
         try {
             element = notification.render();
         }
         catch (error) {
-            notification.onRemoved = undefined;
+            mounts.delete(notification);
             throw error;
         }
-        notification.onRemoved = (removed) => this.detach(removed);
+        if (this.destroyed) {
+            mounts.delete(notification);
+            this.destroyNotification(notification);
+            return notification;
+        }
+        if (notification instanceof Notification && notification.element === undefined) {
+            mounts.delete(notification);
+            return notification;
+        }
         this.queue.push(notification);
-        this.container.appendChild(element);
+        try {
+            setNotifierRemovalHandler(notification, detach);
+            if (mounts.get(notification) === detach)
+                this.container.appendChild(element);
+        }
+        catch (error) {
+            try {
+                detach();
+            }
+            finally {
+                throw error;
+            }
+        }
         return notification;
     }
     remove(notification) {
@@ -72,9 +115,7 @@ export class Notifier {
             this.remove(notification);
     }
     removeAll() {
-        for (const notification of [...this.queue]) {
-            notification.unsetElement();
-        }
+        closeNotifications([...this.queue], notification => this.remove(notification));
     }
     removeFirst() {
         const notification = this.queue[0];
@@ -90,15 +131,28 @@ export class Notifier {
         if (this.destroyed)
             return;
         this.destroyed = true;
-        const notifications = this.queue.splice(0);
-        for (const notification of notifications) {
-            notification.onRemoved = undefined;
-            if (notification.destroy)
-                notification.destroy();
-            else
-                notification.unsetElement();
+        try {
+            closeNotifications(this.queue.splice(0), notification => {
+                const detach = mounts.get(notification);
+                try {
+                    setNotifierRemovalHandler(notification, undefined);
+                    this.destroyNotification(notification);
+                }
+                finally {
+                    if (mounts.get(notification) === detach)
+                        mounts.delete(notification);
+                }
+            });
         }
-        this.container.remove();
+        finally {
+            this.container.remove();
+        }
+    }
+    destroyNotification(notification) {
+        if (notification.destroy)
+            notification.destroy();
+        else
+            notification.unsetElement();
     }
     createNotification(options, type, defaultTitle) {
         const source = typeof options === 'string' ? { message: options } : { ...options };
@@ -108,10 +162,10 @@ export class Notifier {
         return normalized.expand === true ? new ExpandedNotification(normalized) : new Notification(normalized);
     }
     detach(notification) {
-        notification.onRemoved = undefined;
         const index = this.queue.indexOf(notification);
         if (index >= 0)
             this.queue.splice(index, 1);
+        setNotifierRemovalHandler(notification, undefined);
     }
     assertActive() {
         if (this.destroyed)
