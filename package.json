@@ -11,9 +11,18 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./style.css": "./dist/notify.css",
-    "./notify.css": "./dist/notify.css",
-    "./notify.min.css": "./dist/notify.min.css",
+    "./style.css": {
+      "types": "./dist/styles.d.ts",
+      "default": "./dist/notify.css"
+    },
+    "./notify.css": {
+      "types": "./dist/styles.d.ts",
+      "default": "./dist/notify.css"
+    },
+    "./notify.min.css": {
+      "types": "./dist/styles.d.ts",
+      "default": "./dist/notify.min.css"
+    },
     "./notify.js": {
       "types": "./dist/index.d.ts",
       "import": "./dist/notify.js"

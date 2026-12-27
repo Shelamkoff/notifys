@@ -48,7 +48,7 @@ assert.match(readFileSync(new URL(compatibilityStylesheet), 'utf8'), /@import ['
     await copyFile(join(root, 'test/package-consumer.mts'), join(consumer, 'consumer.mts'));
     for (const [module, resolution] of [['NodeNext', 'NodeNext'], ['ESNext', 'Bundler']]) {
         execFileSync(process.execPath, [
-            tsc, '--noEmit', '--strict', '--target', 'ES2022', '--module', module,
+            tsc, '--noEmit', '--strict', '--noUncheckedSideEffectImports', '--target', 'ES2022', '--module', module,
             '--moduleResolution', resolution, 'consumer.mts',
         ], {cwd: consumer, stdio: 'inherit'});
     }

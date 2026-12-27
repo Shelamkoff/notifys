@@ -1,3 +1,6 @@
+import 'notifys/style.css';
+import 'notifys/notify.css';
+import 'notifys/notify.min.css';
 import {Notification, Notifier, Position, type INotification, type NotificationOptions, type PositionValue} from 'notifys';
 import {Notifier as CompatibilityNotifier} from 'notifys/notify.js';
 import {Notifier as MinifiedNotifier} from 'notifys/notify.min.js';
