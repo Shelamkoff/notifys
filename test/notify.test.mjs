@@ -649,3 +649,41 @@ test('a failed appearance frame leaves a notification available for a clean retr
         notifier.destroy();
     }
 });
+
+test('a close callback from a failed action renderer cannot dismiss the retried notification', () => {
+    const notifier = new Notifier();
+    const callbacks = [];
+    const failure = new Error('render failed');
+    const item = new Notification({message: 'retry', duration: 0, renderActions(close) {
+        callbacks.push(close);
+        if (callbacks.length === 1) throw failure;
+        return document.createElement('button');
+    }});
+    try {
+        assert.throws(() => notifier.notify(item), error => error === failure);
+        notifier.notify(item);
+        callbacks[0]();
+        assert.equal(notifier.firstNotify, item);
+        callbacks[1]();
+        assert.equal(notifier.firstNotify, null);
+    } finally {
+        notifier.destroy();
+    }
+});
+
+test('failed exit animation setup releases the queue entry and still reports the error', t => {
+    const notifier = new Notifier();
+    const item = notifier.simple({message: 'exit', duration: 0, disappearAnimation: 'fadeOut'});
+    const failure = new Error('style unavailable');
+    let removed = 0;
+    item.onRemoved = () => { removed++; };
+    t.mock.method(globalThis, 'getComputedStyle', () => { throw failure; });
+    try {
+        assert.throws(() => notifier.remove(item), error => error === failure);
+        assert.equal(item.element, undefined);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(removed, 1);
+    } finally {
+        notifier.destroy();
+    }
+});

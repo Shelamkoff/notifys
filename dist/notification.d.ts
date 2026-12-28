@@ -5,6 +5,7 @@ export declare class Notification implements INotification {
     protected _element: HTMLElement | undefined;
     protected _onRemoved: OnRemovedHandler | undefined;
     private state;
+    private renderAttempt;
     private lifetimeTimer;
     private exitFallbackTimer;
     private appearFrame;

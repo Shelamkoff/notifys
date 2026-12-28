@@ -18,6 +18,7 @@ export class Notification {
     _element;
     _onRemoved;
     state = 'idle';
+    renderAttempt = 0;
     lifetimeTimer;
     exitFallbackTimer;
     appearFrame;
@@ -62,8 +63,10 @@ export class Notification {
             this.configureAccessibility(element);
         }
         catch (error) {
-            if (this.state === 'rendering')
+            if (this.state === 'rendering') {
+                this.renderAttempt++;
                 this.state = 'idle';
+            }
             throw error;
         }
         if (this.state !== 'rendering')
@@ -80,6 +83,7 @@ export class Notification {
                 this.clearLifetimeTimer();
                 this.clearAppearFrame();
                 this._element = undefined;
+                this.renderAttempt++;
                 this.state = 'idle';
             }
             throw error;
@@ -96,19 +100,30 @@ export class Notification {
             this.finalizeRemoval();
             return;
         }
-        const appearAnimation = this._options.appearAnimation;
-        const disappearAnimation = this._options.disappearAnimation;
-        element.classList.add('animate__animated');
-        if (appearAnimation && element.classList.contains(appearAnimation)) {
-            element.classList.remove(appearAnimation);
+        try {
+            const appearAnimation = this._options.appearAnimation;
+            const disappearAnimation = this._options.disappearAnimation;
+            element.classList.add('animate__animated');
+            if (appearAnimation && element.classList.contains(appearAnimation)) {
+                element.classList.remove(appearAnimation);
+            }
+            element.classList.add(disappearAnimation);
+            const animationTime = maximumAnimationTime(element);
+            if (animationTime <= 0) {
+                queueMicrotask(() => this.finalizeRemoval());
+                return;
+            }
+            this.exitFallbackTimer = window.setTimeout(() => this.finalizeRemoval(), animationTime + ANIMATION_FALLBACK_BUFFER_MS);
         }
-        element.classList.add(disappearAnimation);
-        const animationTime = maximumAnimationTime(element);
-        if (animationTime <= 0) {
-            queueMicrotask(() => this.finalizeRemoval());
-            return;
+        catch (error) {
+            // With no fallback timer a closing notification would stay mounted.
+            try {
+                this.finalizeRemoval();
+            }
+            finally {
+                throw error;
+            }
         }
-        this.exitFallbackTimer = window.setTimeout(() => this.finalizeRemoval(), animationTime + ANIMATION_FALLBACK_BUFFER_MS);
     }
     destroy() {
         this.finalizeRemoval();
@@ -149,7 +164,14 @@ export class Notification {
     }
     renderActions() {
         const renderer = this._options.renderActions;
-        return renderer ? renderer(() => this.unsetElement()) : null;
+        if (!renderer)
+            return null;
+        // A renderer may keep its close callback even when rendering fails.
+        const attempt = this.renderAttempt;
+        return renderer(() => {
+            if (attempt === this.renderAttempt)
+                this.unsetElement();
+        });
     }
     renderIcon() {
         if (!this._options.icon)
