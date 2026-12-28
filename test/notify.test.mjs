@@ -1227,3 +1227,22 @@ test('focus acquired while installing listeners defers the initial lifetime unti
         assert.equal(progress.style.animationPlayState, 'running');
     } finally { item.destroy(); }
 });
+
+test('the last notification can be read and removed without Array.prototype.at', () => {
+    const notifier = new Notifier();
+    const first = notifier.simple({message: 'First', duration: 0});
+    const last = notifier.simple({message: 'Last', duration: 0});
+    const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'at');
+    try {
+        delete Array.prototype.at;
+        assert.equal(notifier.lastNotify, last);
+        notifier.removeLast();
+        assert.equal(notifier.lastNotify, first);
+        notifier.removeLast();
+        assert.equal(notifier.lastNotify, null);
+        notifier.removeLast();
+    } finally {
+        if (descriptor) Object.defineProperty(Array.prototype, 'at', descriptor);
+        notifier.destroy();
+    }
+});

@@ -66,7 +66,7 @@ export class Notifier {
     }
 
     get lastNotify(): INotification | null {
-        return this.queue.at(-1) ?? null;
+        return this.queue[this.queue.length - 1] ?? null;
     }
 
     get firstNotify(): INotification | null {
@@ -167,7 +167,7 @@ export class Notifier {
     }
 
     removeLast(): void {
-        const notification = this.queue.at(-1);
+        const notification = this.lastNotify;
         if (notification) this.remove(notification);
     }
 

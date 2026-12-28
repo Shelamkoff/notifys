@@ -62,7 +62,7 @@ export class Notifier {
         document.body.appendChild(this.container);
     }
     get lastNotify() {
-        return this.queue.at(-1) ?? null;
+        return this.queue[this.queue.length - 1] ?? null;
     }
     get firstNotify() {
         return this.queue[0] ?? null;
@@ -158,7 +158,7 @@ export class Notifier {
             this.remove(notification);
     }
     removeLast() {
-        const notification = this.queue.at(-1);
+        const notification = this.lastNotify;
         if (notification)
             this.remove(notification);
     }
