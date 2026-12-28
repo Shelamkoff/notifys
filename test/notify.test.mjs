@@ -1207,3 +1207,23 @@ test('class options are copied even in engines without Object.hasOwn', () => {
         assert.equal(item.options.duration, 0);
     } finally { Object.hasOwn = original; }
 });
+
+test('focus acquired while installing listeners defers the initial lifetime until focus leaves', t => {
+    const item = new Notification({message: 'hold', duration: 300});
+    const add = FakeElement.prototype.addEventListener;
+    t.mock.method(FakeElement.prototype, 'addEventListener', function (type, ...args) {
+        add.call(this, type, ...args);
+        if (type === 'focusin') this.dispatchEvent({type});
+    });
+    const timer = t.mock.method(window, 'setTimeout', () => 1);
+    t.mock.method(window, 'clearTimeout', () => {});
+    try {
+        const element = item.render();
+        assert.equal(timer.mock.callCount(), 0);
+        const progress = findByClass(element, 'notify__progress');
+        assert.equal(progress.style.animationPlayState, 'paused');
+        element.dispatchEvent({type: 'focusout', relatedTarget: document.body});
+        assert.equal(timer.mock.callCount(), 1);
+        assert.equal(progress.style.animationPlayState, 'running');
+    } finally { item.destroy(); }
+});

@@ -214,12 +214,12 @@ export class Notification {
             if (this.state !== 'visible' || this.renderAttempt !== attempt)
                 return;
             if (hovered || focused) {
+                if (progressBar)
+                    progressBar.style.animationPlayState = 'paused';
                 if (this.lifetimeTimer === undefined)
                     return;
                 this.remainingMs = Math.max(0, this.deadline - now());
                 this.clearTimer('lifetimeTimer');
-                if (progressBar)
-                    progressBar.style.animationPlayState = 'paused';
                 return;
             }
             if (this.lifetimeTimer !== undefined)
@@ -251,9 +251,9 @@ export class Notification {
             focused = false;
             updatePause();
         });
-        // Initial registration can synchronously move focus or trigger hover,
-        // just like a later resume. Install both listeners before arming.
-        this.armLifetimeTimer();
+        // Listener registration itself can deliver focus or hover events.
+        // Respect their state before scheduling the first dismissal.
+        updatePause();
     }
     armLifetimeTimer() {
         this.clearTimer('lifetimeTimer');
