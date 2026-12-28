@@ -610,3 +610,42 @@ for (const operation of ['removeAll','destroy']) {
         }
     });
 }
+
+test('failed insertion cancels the rendered notification and its pending work', t => {
+    const notifier = new Notifier();
+    const item = new Notification({message: 'failed mount', duration: 100, appearAnimation: 'fadeIn'});
+    const error = new DOMException('Cannot insert here', 'HierarchyRequestError');
+    const container = document.body.children[0];
+    const append = t.mock.method(container, 'appendChild', () => { throw error; });
+    let removed = 0;
+    item.onRemoved = () => { removed++; };
+    try {
+        assert.throws(() => notifier.notify(item), cause => cause === error);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(item.element, undefined);
+        assert.equal(removed, 1);
+        append.mock.restore();
+        assert.equal(notifier.simple('next'), notifier.lastNotify);
+    } finally {
+        item.destroy();
+        notifier.destroy();
+    }
+});
+
+test('a failed appearance frame leaves a notification available for a clean retry', t => {
+    const item = new Notification({message: 'retry', duration: 0, appearAnimation: 'fadeIn'});
+    const notifier = new Notifier();
+    const failure = new Error('frame scheduling failed');
+    const request = t.mock.method(globalThis, 'requestAnimationFrame', () => { throw failure; });
+    try {
+        assert.throws(() => notifier.notify(item), error => error === failure);
+        assert.equal(item.element, undefined);
+        assert.equal(notifier.lastNotify, null);
+        request.mock.restore();
+        notifier.notify(item);
+        assert.equal(notifier.firstNotify, item);
+        assert.equal(item.element.parentElement, document.body.children[0]);
+    } finally {
+        notifier.destroy();
+    }
+});

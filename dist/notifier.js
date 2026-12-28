@@ -101,9 +101,20 @@ export class Notifier {
         }
         catch (error) {
             try {
-                detach();
+                // render() may already have armed timers and animation frames.
+                // Keep the reservation through cleanup, unless a newer mount owns it.
+                if (mounts.get(notification) === detach) {
+                    try {
+                        this.detach(notification);
+                    }
+                    finally {
+                        this.destroyNotification(notification);
+                    }
+                }
             }
             finally {
+                if (mounts.get(notification) === detach)
+                    mounts.delete(notification);
                 throw error;
             }
         }

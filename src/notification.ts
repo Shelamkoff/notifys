@@ -74,9 +74,19 @@ export class Notification implements INotification {
         if (this.state !== 'rendering') return element;
         this._element = element;
         this.state = 'visible';
-        this.applyAppearAnimation(element);
-        this.startLifetime(element, progressBar);
-        return element;
+        try {
+            this.applyAppearAnimation(element);
+            this.startLifetime(element, progressBar);
+            return element;
+        } catch (error) {
+            if (this.state === 'visible') {
+                this.clearLifetimeTimer();
+                this.clearAppearFrame();
+                this._element = undefined;
+                this.state = 'idle';
+            }
+            throw error;
+        }
     }
 
     unsetElement(): void {
