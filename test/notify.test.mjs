@@ -578,3 +578,35 @@ test('removeAll still removes other notifications when a removal observer throws
         notifier.destroy();
     }
 });
+
+for (const operation of ['removeAll','destroy']) {
+    test(operation + ' cannot close a new mount created during another removal', () => {
+        const owner = new Notifier();
+        const target = operation === 'destroy' ? new Notifier() : owner;
+        const first = owner.simple({message: 'First', duration: 0});
+        const later = {
+            options: {message: 'Reusable'},
+            render() { return this.element = document.createElement('div'); },
+            unsetElement() {
+                this.element.remove();
+                this.element = undefined;
+                this.onRemoved?.(this);
+            },
+        };
+        owner.notify(later);
+        first.onRemoved = () => {
+            later.unsetElement();
+            target.notify(later);
+        };
+        try {
+            owner[operation]();
+            assert.equal(target.firstNotify, later);
+            assert.ok(later.element);
+            target.remove(later);
+            assert.equal(target.firstNotify, null);
+        } finally {
+            owner.destroy();
+            target.destroy();
+        }
+    });
+}

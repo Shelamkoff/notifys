@@ -6,7 +6,12 @@ import { assertPosition, mergeClasses, withDefaultIcon } from './utils.js';
 const mounts = new WeakMap();
 function closeNotifications(notifications, close) {
     const failures = [];
-    for (const notification of notifications) {
+    // A removal handler may close and remount a later custom notification.
+    // Only the original mount belongs to this batch.
+    const snapshot = notifications.map(item => [item, mounts.get(item)]);
+    for (const [notification, owner] of snapshot) {
+        if (mounts.get(notification) !== owner)
+            continue;
         try {
             close(notification);
         }

@@ -8,7 +8,11 @@ const mounts = new WeakMap<INotification, () => void>();
 
 function closeNotifications(notifications: INotification[], close: (notification: INotification) => void): void {
     const failures: unknown[] = [];
-    for (const notification of notifications) {
+    // A removal handler may close and remount a later custom notification.
+    // Only the original mount belongs to this batch.
+    const snapshot = notifications.map(item => [item, mounts.get(item)] as const);
+    for (const [notification, owner] of snapshot) {
+        if (mounts.get(notification) !== owner) continue;
         try {
             close(notification);
         } catch (error) {
