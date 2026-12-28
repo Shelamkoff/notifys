@@ -28,7 +28,7 @@ export declare class Notification implements INotification {
     protected doRender(): HTMLElement;
     private startLifetime;
     private armLifetimeTimer;
-    private scheduleLifetimeTimeout;
+    private scheduleTimeout;
     private clearLifetimeTimer;
     private clearExitFallbackTimer;
     private applyAppearAnimation;

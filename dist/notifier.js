@@ -4,6 +4,31 @@ import { Notification, setNotifierRemovalHandler } from './notification.js';
 import { Position } from './types.js';
 import { assertPosition, mergeClasses, withDefaultIcon } from './utils.js';
 const mounts = new WeakMap();
+function insertNotification(notification, mount, element) {
+    // A hook can close or remount the notification before appendChild finishes.
+    // Reconcile the inserted node even if the host reports a late failure.
+    const reconcile = () => {
+        const owner = mounts.get(notification);
+        if (owner === mount || element.parentElement !== mount.container)
+            return;
+        if (owner?.element !== element)
+            element.remove();
+        else if (owner.container !== mount.container)
+            owner.container.appendChild(element);
+    };
+    try {
+        mount.container.appendChild(element);
+    }
+    catch (error) {
+        try {
+            reconcile();
+        }
+        finally {
+            throw error;
+        }
+    }
+    reconcile();
+}
 function closeNotifications(notifications, close) {
     const failures = [];
     // A removal handler may close and remount a later custom notification.
@@ -69,16 +94,18 @@ export class Notifier {
         this.assertActive();
         if (mounts.has(notification))
             throw new Error('A Notification instance can only be rendered once at a time.');
+        const mount = { container: this.container };
         const detach = () => {
-            if (mounts.get(notification) !== detach)
+            if (mounts.get(notification) !== mount)
                 return;
             mounts.delete(notification);
             this.detach(notification);
         };
-        mounts.set(notification, detach);
+        mounts.set(notification, mount);
         let element;
         try {
             element = notification.render();
+            mount.element = element;
         }
         catch (error) {
             mounts.delete(notification);
@@ -96,14 +123,14 @@ export class Notifier {
         this.queue.push(notification);
         try {
             setNotifierRemovalHandler(notification, detach);
-            if (mounts.get(notification) === detach)
-                this.container.appendChild(element);
+            if (mounts.get(notification) === mount)
+                insertNotification(notification, mount, element);
         }
         catch (error) {
             try {
                 // render() may already have armed timers and animation frames.
                 // Keep the reservation through cleanup, unless a newer mount owns it.
-                if (mounts.get(notification) === detach) {
+                if (mounts.get(notification) === mount) {
                     try {
                         this.detach(notification);
                     }
@@ -113,7 +140,7 @@ export class Notifier {
                 }
             }
             finally {
-                if (mounts.get(notification) === detach)
+                if (mounts.get(notification) === mount)
                     mounts.delete(notification);
                 throw error;
             }
@@ -149,19 +176,19 @@ export class Notifier {
         this.destroyed = true;
         try {
             closeNotifications(this.queue.splice(0), notification => {
-                const detach = mounts.get(notification);
+                const mount = mounts.get(notification);
                 try {
                     try {
                         setNotifierRemovalHandler(notification, undefined);
                     }
                     finally {
                         // A custom setter may have detached and remounted the same object.
-                        if (mounts.get(notification) === detach)
+                        if (mounts.get(notification) === mount)
                             this.destroyNotification(notification);
                     }
                 }
                 finally {
-                    if (mounts.get(notification) === detach)
+                    if (mounts.get(notification) === mount)
                         mounts.delete(notification);
                 }
             });

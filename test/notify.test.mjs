@@ -838,3 +838,133 @@ test('a DOM removal error still releases the queue and reports removal once', ()
         notifier.destroy();
     }
 });
+
+test('closing a notification during insertion does not leave a detached queue entry in the DOM', t => {
+    const notifier = new Notifier();
+    const item = new Notification({message: 'closed during append', duration: 0});
+    const container = document.body.children[0];
+    const append = container.appendChild.bind(container);
+    let removed = 0;
+    item.onRemoved = () => { removed++; };
+    t.mock.method(container, 'appendChild', element => {
+        notifier.remove(item);
+        return append(element);
+    });
+
+    try {
+        notifier.notify(item);
+        assert.equal(removed, 1);
+        assert.equal(item.element, undefined);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(container.children.length, 0);
+        const next = notifier.simple({message: 'next', duration: 0});
+        assert.equal(container.children[0], next.element);
+    } finally {
+        notifier.destroy();
+    }
+});
+
+test('a long exit animation splits the fallback across browser timer limits', t => {
+    const limit = 2_147_483_647;
+    computedAnimationDuration = '1000ms';
+    computedAnimationIterationCount = '2147484';
+    const notifier = new Notifier();
+    const item = notifier.simple({message: 'Long exit', duration: 0, disappearAnimation: 'fadeOut'});
+    let time = 0;
+    const timers = [];
+    t.mock.method(performance, 'now', () => time);
+    t.mock.method(window, 'setTimeout', (callback, delay) => timers.push({callback, delay}));
+    t.mock.method(window, 'clearTimeout', () => {});
+
+    try {
+        item.unsetElement();
+        assert.equal(timers[0].delay, limit);
+        time = limit + 100;
+        timers[0].callback();
+        assert.equal(notifier.firstNotify, item);
+        assert.equal(timers[1].delay, 2_147_484_000 + 50 - time);
+        time += timers[1].delay;
+        timers[1].callback();
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(item.element, undefined);
+    } finally {
+        notifier.destroy();
+    }
+});
+
+test('a late insertion error still removes an already closed notification', t => {
+    const notifier = new Notifier();
+    const item = new Notification({message: 'closed', duration: 0});
+    const container = document.body.children[0];
+    const append = container.appendChild.bind(container);
+    const failure = new Error('insertion failed');
+    t.mock.method(container, 'appendChild', element => {
+        notifier.remove(item);
+        append(element);
+        throw failure;
+    });
+
+    try {
+        assert.throws(() => notifier.notify(item), error => error === failure);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(container.children.length, 0);
+    } finally {
+        notifier.destroy();
+    }
+});
+
+test('a stale insertion cannot take a reused notification node from its new owner', t => {
+    const first = new Notifier();
+    const second = new Notifier();
+    const [source, target] = document.body.children;
+    const item = {
+        options: {message: 'moving'},
+        element: document.createElement('div'),
+        render() { return this.element; },
+        unsetElement() {
+            this.element.remove();
+            this.onRemoved?.(this);
+        },
+    };
+    const append = source.appendChild.bind(source);
+    t.mock.method(source, 'appendChild', element => {
+        first.remove(item);
+        second.notify(item);
+        return append(element);
+    });
+
+    try {
+        first.notify(item);
+        assert.equal(first.firstNotify, null);
+        assert.equal(second.firstNotify, item);
+        assert.equal(source.children.length, 0);
+        assert.equal(item.element.parentElement, target);
+        second.remove(item);
+        assert.equal(target.children.length, 0);
+    } finally {
+        first.destroy();
+        second.destroy();
+    }
+});
+
+test('a failed timer renewal releases a notification in a long exit animation', t => {
+    computedAnimationDuration = '2147484s';
+    const notifier = new Notifier();
+    const item = notifier.simple({message: 'Long exit', duration: 0, disappearAnimation: 'fadeOut'});
+    const failure = new Error('timer unavailable');
+    let renew;
+    t.mock.method(window, 'setTimeout', callback => {
+        if (renew) throw failure;
+        renew = callback;
+        return 1;
+    });
+
+    try {
+        item.unsetElement();
+        assert.throws(() => renew(), error => error === failure);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(item.element, undefined);
+    } finally {
+        notifier.destroy();
+    }
+});

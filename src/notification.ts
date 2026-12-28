@@ -122,10 +122,8 @@ export class Notification implements INotification {
                 return;
             }
 
-            this.exitFallbackTimer = window.setTimeout(
-                () => this.finalizeRemoval(),
-                animationTime + ANIMATION_FALLBACK_BUFFER_MS,
-            );
+            const delay = animationTime + ANIMATION_FALLBACK_BUFFER_MS;
+            this.scheduleTimeout('exitFallbackTimer', delay, now() + delay, () => this.finalizeRemoval());
         } catch (error) {
             // With no fallback timer a closing notification would stay mounted.
             try {
@@ -269,19 +267,37 @@ export class Notification implements INotification {
     private armLifetimeTimer(): void {
         this.clearLifetimeTimer();
         this.deadline = now() + this.remainingMs;
-        this.scheduleLifetimeTimeout(this.remainingMs);
-    }
-
-    private scheduleLifetimeTimeout(delay: number): void {
-        this.lifetimeTimer = window.setTimeout(() => {
-            this.lifetimeTimer = undefined;
-            const remaining = delay > MAX_TIMEOUT_MS ? this.deadline - now() : 0;
-            if (remaining > 0) {
-                this.scheduleLifetimeTimeout(remaining);
-                return;
-            }
+        this.scheduleTimeout('lifetimeTimer', this.remainingMs, this.deadline, () => {
             this.remainingMs = 0;
             this.unsetElement();
+        });
+    }
+
+    private scheduleTimeout(
+        timer: 'lifetimeTimer' | 'exitFallbackTimer',
+        delay: number,
+        deadline: number,
+        finish: () => void,
+    ): void {
+        // Browsers truncate delays to signed 32-bit integers. Recheck the
+        // deadline between chunks in case a background tab woke up late.
+        this[timer] = window.setTimeout(() => {
+            this[timer] = undefined;
+            const remaining = delay > MAX_TIMEOUT_MS ? deadline - now() : 0;
+            if (remaining <= 0) {
+                finish();
+                return;
+            }
+            try {
+                this.scheduleTimeout(timer, remaining, deadline, finish);
+            } catch (error) {
+                // A failed renewal leaves no future callback to release this item.
+                try {
+                    this.finalizeRemoval();
+                } finally {
+                    throw error;
+                }
+            }
         }, Math.min(delay, MAX_TIMEOUT_MS));
     }
 
