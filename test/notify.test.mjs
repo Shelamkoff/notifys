@@ -1193,3 +1193,17 @@ test('inherited action renderers can use their class instance when a notificatio
         assert.equal(findByClass(item.element, 'undo').textContent, 'Undo');
     } finally { notifier.destroy(); }
 });
+
+test('class options are copied even in engines without Object.hasOwn', () => {
+    const original = Object.hasOwn;
+    try {
+        Object.hasOwn = undefined;
+        class Options {
+            get message() { return 'Saved'; }
+            duration = 0;
+        }
+        const item = new Notification(new Options());
+        assert.equal(item.options.message, 'Saved');
+        assert.equal(item.options.duration, 0);
+    } finally { Object.hasOwn = original; }
+});

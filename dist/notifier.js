@@ -130,20 +130,10 @@ export class Notifier {
             try {
                 // render() may already have armed timers and animation frames.
                 // Keep the reservation through cleanup, unless a newer mount owns it.
-                if (mounts.get(notification) === mount) {
-                    try {
-                        this.detach(notification);
-                    }
-                    finally {
-                        // A custom removal setter may have transferred ownership.
-                        if (mounts.get(notification) === mount)
-                            this.destroyNotification(notification);
-                    }
-                }
+                if (mounts.get(notification) === mount)
+                    this.releaseMount(notification, mount);
             }
             finally {
-                if (mounts.get(notification) === mount)
-                    mounts.delete(notification);
                 throw error;
             }
         }
@@ -178,25 +168,27 @@ export class Notifier {
         this.destroyed = true;
         try {
             closeNotifications(this.queue.splice(0), notification => {
-                const mount = mounts.get(notification);
-                try {
-                    try {
-                        setNotifierRemovalHandler(notification, undefined);
-                    }
-                    finally {
-                        // A custom setter may have detached and remounted the same object.
-                        if (mounts.get(notification) === mount)
-                            this.destroyNotification(notification);
-                    }
-                }
-                finally {
-                    if (mounts.get(notification) === mount)
-                        mounts.delete(notification);
-                }
+                this.releaseMount(notification, mounts.get(notification));
             });
         }
         finally {
             this.container.remove();
+        }
+    }
+    releaseMount(notification, mount) {
+        try {
+            this.detach(notification);
+        }
+        finally {
+            // A custom removal setter or destroy hook may have transferred ownership.
+            try {
+                if (mounts.get(notification) === mount)
+                    this.destroyNotification(notification);
+            }
+            finally {
+                if (mounts.get(notification) === mount)
+                    mounts.delete(notification);
+            }
         }
     }
     destroyNotification(notification) {

@@ -52,7 +52,7 @@ export function copyOptions(options: NotificationOptions): NotificationOptions {
     const copy = {...options};
     // Preserve custom enumerable fields and read class accessors only once.
     for (const key of optionNames) {
-        if (Object.hasOwn(copy, key) || !(key in options)) continue;
+        if (Object.prototype.hasOwnProperty.call(copy, key) || !(key in options)) continue;
         if (key === 'renderActions') copy.renderActions = options.renderActions?.bind(options);
         else Object.assign(copy, {[key]: options[key]});
     }
