@@ -968,3 +968,121 @@ test('a failed timer renewal releases a notification in a long exit animation', 
         notifier.destroy();
     }
 });
+
+test('destroy during appearance scheduling cancels the returned frame and skips the lifetime', t => {
+    const item = new Notification({message: 'closed on frame request', duration: 300, appearAnimation: 'fadeIn'});
+    const cancelled = [];
+    const timeout = t.mock.method(window, 'setTimeout', () => 13);
+    t.mock.method(globalThis, 'requestAnimationFrame', () => {
+        item.destroy();
+        return 42;
+    });
+    t.mock.method(globalThis, 'cancelAnimationFrame', frame => cancelled.push(frame));
+    item.render();
+    assert.equal(item.element, undefined);
+    assert.deepEqual(cancelled, [42]);
+    assert.equal(timeout.mock.callCount(), 0);
+});
+
+test('destroy during lifetime scheduling clears the newly returned handle', t => {
+    const item = new Notification({message: 'closed on timeout request', duration: 300});
+    const cleared = [];
+    t.mock.method(window, 'setTimeout', () => {
+        item.destroy();
+        return 0;
+    });
+    t.mock.method(window, 'clearTimeout', id => cleared.push(id));
+    item.render();
+    assert.equal(item.element, undefined);
+    assert.deepEqual(cleared, [0]);
+});
+
+test('focus acquired during timer registration pauses the notification until focusout', t => {
+    const item = new Notification({message: 'pause while resuming', duration: 300});
+    const timers = new Map();
+    let next = 0;
+    t.mock.method(window, 'setTimeout', callback => {
+        const handle = ++next;
+        timers.set(handle, callback);
+        if (handle === 2) item.element.dispatchEvent({type: 'focusin'});
+        return handle;
+    });
+    t.mock.method(window, 'clearTimeout', id => timers.delete(id));
+    const element = item.render();
+    element.dispatchEvent({type: 'mouseenter'});
+    element.dispatchEvent({type: 'mouseleave'});
+    assert.equal(timers.size, 0);
+    assert.equal(findByClass(element, 'notify__progress').style.animationPlayState, 'paused');
+    element.dispatchEvent({type: 'focusout', relatedTarget: document.body});
+    assert.equal(timers.size, 1);
+    item.destroy();
+    assert.equal(timers.size, 0);
+});
+
+test('a failed resume leaves no phantom timer blocking the next resume', t => {
+    const item = new Notification({message: 'retry timer', duration: 300});
+    let attempts = 0;
+    t.mock.method(window, 'setTimeout', () => {
+        if (++attempts === 2) throw new Error('timer unavailable');
+        return attempts;
+    });
+    t.mock.method(window, 'clearTimeout', () => {});
+    const element = item.render();
+    try {
+        element.dispatchEvent({type: 'mouseenter'});
+        assert.throws(() => element.dispatchEvent({type: 'mouseleave'}), /timer unavailable/);
+        element.dispatchEvent({type: 'focusout', relatedTarget: document.body});
+        assert.equal(attempts, 3);
+    } finally { item.destroy(); }
+});
+
+for (const action of ['destroy', 'unsetElement']) {
+    test(`${action} cannot rearm the lifetime while clearing its timer`, t => {
+        const item = new Notification({message: 'closed', duration: 300});
+        const timers = new Set();
+        let next = 0;
+        t.mock.method(window, 'setTimeout', () => {
+            timers.add(++next);
+            return next;
+        });
+        t.mock.method(window, 'clearTimeout', id => {
+            timers.delete(id);
+            if (id === 1) item.element?.dispatchEvent({type: 'mouseleave'});
+        });
+        item.render();
+        item[action]();
+        assert.equal(next, 1);
+        assert.equal(timers.size, 0);
+        assert.equal(item.element, undefined);
+    });
+}
+
+for (const action of ['destroy', 'unsetElement']) {
+    for (const method of ['clearTimeout', 'cancelAnimationFrame']) {
+        test(`${action} releases the node and owner when ${method} throws`, t => {
+            const notifier = new Notifier();
+            const failure = new Error('cancellation failed');
+            t.mock.method(window, 'setTimeout', () => 1);
+            t.mock.method(window, 'requestAnimationFrame', () => 2);
+            const cancelled = [];
+            for (const name of ['clearTimeout', 'cancelAnimationFrame']) {
+                t.mock.method(window, name, () => {
+                    cancelled.push(name);
+                    if (name === method) throw failure;
+                });
+            }
+            const item = notifier.simple({message: 'cancel', duration: 300, appearAnimation: 'fadeIn'});
+            const element = item.element;
+            let removed = 0;
+            item.onRemoved = () => { removed++; };
+            try {
+                assert.throws(() => item[action](), error => error === failure);
+                item[action]();
+                assert.equal(removed, 1);
+                assert.equal(element.parentElement, null);
+                assert.equal(notifier.firstNotify, null);
+                assert.deepEqual(cancelled, ['clearTimeout', 'cancelAnimationFrame']);
+            } finally { notifier.destroy(); }
+        });
+    }
+}

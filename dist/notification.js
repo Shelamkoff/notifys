@@ -75,16 +75,16 @@ export class Notification {
         this.state = 'visible';
         try {
             this.applyAppearAnimation(element);
-            this.startLifetime(element, progressBar);
+            if (this.state === 'visible')
+                this.startLifetime(element, progressBar);
             return element;
         }
         catch (error) {
             if (this.state === 'visible') {
-                this.clearLifetimeTimer();
-                this.clearAppearFrame();
                 this._element = undefined;
                 this.renderAttempt++;
                 this.state = 'idle';
+                this.cancelScheduledWork();
             }
             throw error;
         }
@@ -92,15 +92,14 @@ export class Notification {
     unsetElement() {
         if (this.state === 'closing' || this.state === 'closed')
             return;
-        this.clearLifetimeTimer();
-        this.clearAppearFrame();
         this.state = 'closing';
-        const element = this._element;
-        if (!element || !this._options.disappearAnimation) {
-            this.finalizeRemoval();
-            return;
-        }
         try {
+            this.cancelScheduledWork();
+            const element = this._element;
+            if (!element || !this._options.disappearAnimation) {
+                this.finalizeRemoval();
+                return;
+            }
             const appearAnimation = this._options.appearAnimation;
             const disappearAnimation = this._options.disappearAnimation;
             element.classList.add('animate__animated');
@@ -218,7 +217,7 @@ export class Notification {
                 if (this.lifetimeTimer === undefined)
                     return;
                 this.remainingMs = Math.max(0, this.deadline - now());
-                this.clearLifetimeTimer();
+                this.clearTimer('lifetimeTimer');
                 if (progressBar)
                     progressBar.style.animationPlayState = 'paused';
                 return;
@@ -254,7 +253,7 @@ export class Notification {
         });
     }
     armLifetimeTimer() {
-        this.clearLifetimeTimer();
+        this.clearTimer('lifetimeTimer');
         this.deadline = now() + this.remainingMs;
         this.scheduleTimeout('lifetimeTimer', this.remainingMs, this.deadline, () => {
             this.remainingMs = 0;
@@ -264,7 +263,15 @@ export class Notification {
     scheduleTimeout(timer, delay, deadline, finish) {
         // Browsers truncate delays to signed 32-bit integers. Recheck the
         // deadline between chunks in case a background tab woke up late.
-        this[timer] = window.setTimeout(() => {
+        const expected = timer === 'lifetimeTimer' ? 'visible' : 'closing';
+        if (this.state !== expected)
+            return;
+        // Publish ownership first. A scheduler hook can pause or close the
+        // notification before setTimeout returns its handle.
+        const pending = {};
+        const run = () => {
+            if (this[timer] !== pending)
+                return;
             this[timer] = undefined;
             const remaining = delay > MAX_TIMEOUT_MS ? deadline - now() : 0;
             if (remaining <= 0) {
@@ -283,36 +290,59 @@ export class Notification {
                     throw error;
                 }
             }
-        }, Math.min(delay, MAX_TIMEOUT_MS));
+        };
+        this[timer] = pending;
+        let handle;
+        try {
+            handle = window.setTimeout(run, Math.min(delay, MAX_TIMEOUT_MS));
+        }
+        catch (error) {
+            if (this[timer] === pending)
+                this[timer] = undefined;
+            throw error;
+        }
+        if (this[timer] === pending)
+            pending.handle = handle;
+        else
+            window.clearTimeout(handle);
     }
-    clearLifetimeTimer() {
-        if (this.lifetimeTimer === undefined)
-            return;
-        window.clearTimeout(this.lifetimeTimer);
-        this.lifetimeTimer = undefined;
-    }
-    clearExitFallbackTimer() {
-        if (this.exitFallbackTimer === undefined)
-            return;
-        window.clearTimeout(this.exitFallbackTimer);
-        this.exitFallbackTimer = undefined;
+    clearTimer(timer) {
+        const handle = this[timer]?.handle;
+        this[timer] = undefined;
+        if (handle !== undefined)
+            window.clearTimeout(handle);
     }
     applyAppearAnimation(element) {
         const animation = this._options.appearAnimation;
         if (!animation)
             return;
         element.classList.add('animate__animated');
-        this.appearFrame = requestAnimationFrame(() => {
+        const frame = requestAnimationFrame(() => {
             this.appearFrame = undefined;
             if (this.state === 'visible' && this._element === element)
                 element.classList.add(animation);
         });
+        if (this.state === 'visible')
+            this.appearFrame = frame;
+        else
+            cancelAnimationFrame(frame);
     }
-    clearAppearFrame() {
-        if (this.appearFrame === undefined)
-            return;
-        cancelAnimationFrame(this.appearFrame);
+    cancelScheduledWork() {
+        // A failed host cancellation must not strand the other handles.
+        const frame = this.appearFrame;
         this.appearFrame = undefined;
+        try {
+            this.clearTimer('lifetimeTimer');
+        }
+        finally {
+            try {
+                this.clearTimer('exitFallbackTimer');
+            }
+            finally {
+                if (frame !== undefined)
+                    cancelAnimationFrame(frame);
+            }
+        }
     }
     configureAccessibility(element) {
         if (element.classList.contains(NotificationClass.error)) {
@@ -327,14 +357,16 @@ export class Notification {
     finalizeRemoval() {
         if (this.state === 'closed')
             return;
-        this.clearLifetimeTimer();
-        this.clearExitFallbackTimer();
-        this.clearAppearFrame();
+        this.state = 'closed';
         const element = this._element;
         this._element = undefined;
-        this.state = 'closed';
         try {
-            element?.remove();
+            try {
+                this.cancelScheduledWork();
+            }
+            finally {
+                element?.remove();
+            }
         }
         finally {
             const notifyOwner = notifierRemovalHandlers.get(this);

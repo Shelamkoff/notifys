@@ -29,10 +29,9 @@ export declare class Notification implements INotification {
     private startLifetime;
     private armLifetimeTimer;
     private scheduleTimeout;
-    private clearLifetimeTimer;
-    private clearExitFallbackTimer;
+    private clearTimer;
     private applyAppearAnimation;
-    private clearAppearFrame;
+    private cancelScheduledWork;
     private configureAccessibility;
     private finalizeRemoval;
 }
