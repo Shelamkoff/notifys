@@ -43,9 +43,27 @@ export function mergeClasses(classes: string | undefined, type: NotificationClas
     return tokens.size > 0 ? [...tokens].join(' ') : undefined;
 }
 
+const optionNames = [
+    'message', 'renderActions', 'appearAnimation', 'disappearAnimation', 'classes', 'duration',
+    'showProgress', 'pauseOnHover', 'expand', 'title', 'icon', 'allowHtml',
+] as const satisfies readonly (keyof NotificationOptions)[];
+
+export function copyOptions(options: NotificationOptions): NotificationOptions {
+    const copy = {...options};
+    // Preserve custom enumerable fields and read class accessors only once.
+    for (const key of optionNames) {
+        if (Object.hasOwn(copy, key) || !(key in options)) continue;
+        if (key === 'renderActions') copy.renderActions = options.renderActions?.bind(options);
+        else Object.assign(copy, {[key]: options[key]});
+    }
+    return copy;
+}
+
 export function withDefaultIcon(options: string | NotificationOptions, icon: string): NotificationOptions {
     if (typeof options === 'string') return {message: options, icon};
-    return {...options, icon: options.icon ?? icon};
+    const copy = copyOptions(options);
+    copy.icon ??= icon;
+    return copy;
 }
 
 export function now(): number {

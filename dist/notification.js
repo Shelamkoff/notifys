@@ -1,5 +1,5 @@
 import { createCloseIcon, createDefaultIcon, NotificationClass } from './icons.js';
-import { ANIMATION_FALLBACK_BUFFER_MS, maximumAnimationTime, normalizeAnimationName, normalizeDuration, now } from './utils.js';
+import { ANIMATION_FALLBACK_BUFFER_MS, copyOptions, maximumAnimationTime, normalizeAnimationName, normalizeDuration, now } from './utils.js';
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const notifierRemovalHandlers = new WeakMap();
 export function setNotifierRemovalHandler(notification, handler) {
@@ -25,6 +25,7 @@ export class Notification {
     remainingMs = 0;
     deadline = 0;
     constructor(options) {
+        options = copyOptions(options);
         this._options = Object.freeze({
             ...options,
             duration: normalizeDuration(options.duration),

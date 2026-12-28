@@ -6,6 +6,7 @@ export declare function assertPosition(position: string): asserts position is Po
 export declare function normalizeAnimationName(name: string | undefined): string | undefined;
 export declare function normalizeDuration(duration: number | undefined): number;
 export declare function mergeClasses(classes: string | undefined, type: NotificationClass | undefined): string | undefined;
+export declare function copyOptions(options: NotificationOptions): NotificationOptions;
 export declare function withDefaultIcon(options: string | NotificationOptions, icon: string): NotificationOptions;
 export declare function now(): number;
 export declare function maximumAnimationTime(element: HTMLElement): number;

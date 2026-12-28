@@ -1108,3 +1108,88 @@ test('focus acquired during the first lifetime registration suspends dismissal',
     } finally { item.destroy(); }
     assert.equal(timers.size, 0);
 });
+
+test('rollback of a failed insert cannot close a new mount created during handler cleanup', t => {
+    const owner = new Notifier();
+    const target = new Notifier();
+    const [source, destination] = document.body.children;
+    const failure = new Error('insertion rejected');
+    t.mock.method(source, 'appendChild', () => { throw failure; });
+    let handler;
+    let transfer = true;
+    const item = {
+        options: {message: 'retry'},
+        render() { return this.element = document.createElement('div'); },
+        unsetElement() {
+            this.element.remove();
+            handler?.(this);
+        },
+        set onRemoved(value) {
+            if (value === undefined && transfer) {
+                transfer = false;
+                this.unsetElement();
+                target.notify(this);
+            } else handler = value;
+        },
+    };
+    try {
+        assert.throws(() => owner.notify(item), error => error === failure);
+        assert.equal(owner.firstNotify, null);
+        assert.ok(target.firstNotify === item);
+        assert.equal(item.element.parentElement, destination);
+    } finally { owner.destroy(); target.destroy(); }
+});
+
+test('class-based options keep their message, lifetime and title on every public path', () => {
+    class Options {
+        get message() { return 'Saved draft'; }
+        get expand() { return true; }
+        get title() { return 'Draft'; }
+        get duration() { return 0; }
+    }
+    const notifier = new Notifier();
+    try {
+        const direct = notifier.notify(new Notification(new Options()));
+        const simple = notifier.simple(new Options());
+        const success = notifier.success(new Options());
+        for (const item of [direct, simple, success]) {
+            assert.equal(findByClass(item.element, 'notify__message').textContent, 'Saved draft');
+            assert.equal(item.options.duration, 0);
+        }
+        assert.equal(findByClass(simple.element, 'notify__title').textContent, 'Draft');
+        assert.equal(findByClass(success.element, 'notify__title').textContent, 'Draft');
+    } finally { notifier.destroy(); }
+});
+
+test('option getters run only once when applying notification defaults', () => {
+    let durationReads = 0;
+    let iconReads = 0;
+    const notifier = new Notifier();
+    try {
+        const direct = new Notification({message: 'hold', get duration() { return durationReads++ ? 50 : 0; }});
+        notifier.info({message: 'info', duration: 0, get icon() { iconReads++; return ''; }});
+        assert.equal(direct.options.duration, 0);
+        assert.equal(durationReads, 1);
+        assert.equal(iconReads, 1);
+    } finally { notifier.destroy(); }
+});
+
+test('inherited action renderers can use their class instance when a notification is expanded', () => {
+    class Options {
+        #label = 'Undo';
+        message = 'Saved';
+        expand = true;
+        duration = 0;
+        renderActions() {
+            const button = document.createElement('button');
+            button.classList.add('undo');
+            button.textContent = this.#label;
+            return button;
+        }
+    }
+    const notifier = new Notifier();
+    try {
+        const item = notifier.info(new Options());
+        assert.equal(findByClass(item.element, 'undo').textContent, 'Undo');
+    } finally { notifier.destroy(); }
+});

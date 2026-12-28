@@ -2,7 +2,7 @@ import {NotificationClass, NotificationTypesIcon} from './icons.js';
 import {ExpandedNotification} from './expanded-notification.js';
 import {Notification, setNotifierRemovalHandler} from './notification.js';
 import {Position, type INotification, type NotificationOptions, type Position as PositionValue} from './types.js';
-import {assertPosition, mergeClasses, withDefaultIcon} from './utils.js';
+import {assertPosition, copyOptions, mergeClasses, withDefaultIcon} from './utils.js';
 
 interface Mount {
     container: HTMLElement;
@@ -143,7 +143,8 @@ export class Notifier {
                     try {
                         this.detach(notification);
                     } finally {
-                        this.destroyNotification(notification);
+                        // A custom removal setter may have transferred ownership.
+                        if (mounts.get(notification) === mount) this.destroyNotification(notification);
                     }
                 }
             } finally {
@@ -207,7 +208,7 @@ export class Notifier {
     }
 
     private createNotification(options: string | NotificationOptions, type?: NotificationClass, defaultTitle?: string): INotification {
-        const source: NotificationOptions = typeof options === 'string' ? {message: options} : {...options};
+        const source: NotificationOptions = typeof options === 'string' ? {message: options} : copyOptions(options);
         const normalized: NotificationOptions = {...source, classes: mergeClasses(source.classes, type)};
 
         if (normalized.expand === true && !normalized.title) normalized.title = defaultTitle;

@@ -2,7 +2,7 @@ import { NotificationClass, NotificationTypesIcon } from './icons.js';
 import { ExpandedNotification } from './expanded-notification.js';
 import { Notification, setNotifierRemovalHandler } from './notification.js';
 import { Position } from './types.js';
-import { assertPosition, mergeClasses, withDefaultIcon } from './utils.js';
+import { assertPosition, copyOptions, mergeClasses, withDefaultIcon } from './utils.js';
 const mounts = new WeakMap();
 function insertNotification(notification, mount, element) {
     // A hook can close or remount the notification before appendChild finishes.
@@ -135,7 +135,9 @@ export class Notifier {
                         this.detach(notification);
                     }
                     finally {
-                        this.destroyNotification(notification);
+                        // A custom removal setter may have transferred ownership.
+                        if (mounts.get(notification) === mount)
+                            this.destroyNotification(notification);
                     }
                 }
             }
@@ -204,7 +206,7 @@ export class Notifier {
             notification.unsetElement();
     }
     createNotification(options, type, defaultTitle) {
-        const source = typeof options === 'string' ? { message: options } : { ...options };
+        const source = typeof options === 'string' ? { message: options } : copyOptions(options);
         const normalized = { ...source, classes: mergeClasses(source.classes, type) };
         if (normalized.expand === true && !normalized.title)
             normalized.title = defaultTitle;

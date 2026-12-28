@@ -1,6 +1,6 @@
 import {createCloseIcon, createDefaultIcon, NotificationClass} from './icons.js';
 import type {INotification, LifecycleState, NormalizedNotificationOptions, NotificationOptions, OnRemovedHandler} from './types.js';
-import {ANIMATION_FALLBACK_BUFFER_MS, maximumAnimationTime, normalizeAnimationName, normalizeDuration, now} from './utils.js';
+import {ANIMATION_FALLBACK_BUFFER_MS, copyOptions, maximumAnimationTime, normalizeAnimationName, normalizeDuration, now} from './utils.js';
 
 type TimerName = 'lifetimeTimer' | 'exitFallbackTimer';
 type PendingTimer = {handle?: number};
@@ -31,6 +31,7 @@ export class Notification implements INotification {
     private deadline = 0;
 
     constructor(options: NotificationOptions) {
+        options = copyOptions(options);
         this._options = Object.freeze({
             ...options,
             duration: normalizeDuration(options.duration),
