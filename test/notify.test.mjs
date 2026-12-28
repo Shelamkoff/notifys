@@ -687,3 +687,32 @@ test('failed exit animation setup releases the queue entry and still reports the
         notifier.destroy();
     }
 });
+
+test('a close button retained from a failed render cannot dismiss a later mount', () => {
+    const buttons = [];
+    class CustomNotification extends Notification {
+        renderCloseBtn() {
+            const button = super.renderCloseBtn();
+            buttons.push(button);
+            return button;
+        }
+
+        renderProgressBar() {
+            if (buttons.length === 1) throw new Error('progress unavailable');
+            return null;
+        }
+    }
+
+    const item = new CustomNotification({message: 'retry', duration: 0});
+    const notifier = new Notifier();
+    try {
+        assert.throws(() => notifier.notify(item), /progress unavailable/);
+        notifier.notify(item);
+        buttons[0].dispatchEvent({type: 'click'});
+        assert.equal(notifier.firstNotify, item);
+        buttons[1].dispatchEvent({type: 'click'});
+        assert.equal(notifier.firstNotify, null);
+    } finally {
+        notifier.destroy();
+    }
+});

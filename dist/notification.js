@@ -157,7 +157,7 @@ export class Notification {
             element.appendChild(actions);
         const closeButton = this.renderCloseBtn();
         if (closeButton) {
-            closeButton.addEventListener('click', () => this.unsetElement());
+            closeButton.addEventListener('click', this.createCloseCallback());
             element.appendChild(closeButton);
         }
         return element;
@@ -166,12 +166,15 @@ export class Notification {
         const renderer = this._options.renderActions;
         if (!renderer)
             return null;
-        // A renderer may keep its close callback even when rendering fails.
+        return renderer(this.createCloseCallback());
+    }
+    createCloseCallback() {
+        // Buttons and custom actions may outlive a failed render attempt.
         const attempt = this.renderAttempt;
-        return renderer(() => {
+        return () => {
             if (attempt === this.renderAttempt)
                 this.unsetElement();
-        });
+        };
     }
     renderIcon() {
         if (!this._options.icon)

@@ -25,7 +25,7 @@ export class ExpandedNotification extends Notification {
         element.appendChild(this.renderTitle());
         const closeButton = this.renderCloseBtn();
         if (closeButton) {
-            closeButton.addEventListener('click', () => this.unsetElement());
+            closeButton.addEventListener('click', this.createCloseCallback());
             element.appendChild(closeButton);
         }
         return element;

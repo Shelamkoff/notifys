@@ -22,6 +22,7 @@ export declare class Notification implements INotification {
     renderMessage(): HTMLElement;
     renderBody(): HTMLElement;
     renderActions(): HTMLElement | null;
+    protected createCloseCallback(): () => void;
     renderIcon(): HTMLElement | null;
     renderCloseBtn(): HTMLElement | null;
     protected doRender(): HTMLElement;

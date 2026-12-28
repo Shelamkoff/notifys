@@ -172,7 +172,7 @@ export class Notification implements INotification {
 
         const closeButton = this.renderCloseBtn();
         if (closeButton) {
-            closeButton.addEventListener('click', () => this.unsetElement());
+            closeButton.addEventListener('click', this.createCloseCallback());
             element.appendChild(closeButton);
         }
 
@@ -182,11 +182,15 @@ export class Notification implements INotification {
     renderActions(): HTMLElement | null {
         const renderer = this._options.renderActions;
         if (!renderer) return null;
-        // A renderer may keep its close callback even when rendering fails.
+        return renderer(this.createCloseCallback());
+    }
+
+    protected createCloseCallback(): () => void {
+        // Buttons and custom actions may outlive a failed render attempt.
         const attempt = this.renderAttempt;
-        return renderer(() => {
+        return () => {
             if (attempt === this.renderAttempt) this.unsetElement();
-        });
+        };
     }
 
     renderIcon(): HTMLElement | null {
