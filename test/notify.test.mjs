@@ -716,3 +716,31 @@ test('a close button retained from a failed render cannot dismiss a later mount'
         notifier.destroy();
     }
 });
+
+test('an expanded header from a failed action render cannot close the retried notification', t => {
+    const notifier = new Notifier();
+    const mounts = t.mock.method(notifier, 'notify');
+    const buttons = t.mock.method(Notification.prototype, 'renderCloseBtn');
+    let failed = false;
+    try {
+        assert.throws(() => notifier.simple({
+            message: 'retry', expand: true, duration: 0,
+            renderActions() {
+                if (!failed) {
+                    failed = true;
+                    throw new Error('actions unavailable');
+                }
+                return document.createElement('button');
+            },
+        }), /actions unavailable/);
+        const item = mounts.mock.calls[0].arguments[0];
+        const staleButton = buttons.mock.calls[0].result;
+        notifier.notify(item);
+        staleButton.dispatchEvent({type: 'click'});
+        assert.equal(notifier.firstNotify, item);
+        findByClass(item.element, 'btn-close').dispatchEvent({type: 'click'});
+        assert.equal(notifier.firstNotify, null);
+    } finally {
+        notifier.destroy();
+    }
+});
