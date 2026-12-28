@@ -226,10 +226,11 @@ export class Notification implements INotification {
         this.remainingMs = this._options.duration;
         this.armLifetimeTimer();
 
+        const attempt = this.renderAttempt;
         let hovered = false;
         let focused = false;
         const updatePause = (): void => {
-            if (this.state !== 'visible') return;
+            if (this.state !== 'visible' || this.renderAttempt !== attempt) return;
             if (hovered || focused) {
                 if (this.lifetimeTimer === undefined) return;
                 this.remainingMs = Math.max(0, this.deadline - now());
@@ -332,13 +333,15 @@ export class Notification implements INotification {
         const element = this._element;
         this._element = undefined;
         this.state = 'closed';
-        element?.remove();
-
-        const notifyOwner = notifierRemovalHandlers.get(this);
-        notifierRemovalHandlers.delete(this);
-        const onRemoved = this._onRemoved;
-        this._onRemoved = undefined;
-        notifyOwner?.(this);
-        onRemoved?.(this);
+        try {
+            element?.remove();
+        } finally {
+            const notifyOwner = notifierRemovalHandlers.get(this);
+            notifierRemovalHandlers.delete(this);
+            const onRemoved = this._onRemoved;
+            this._onRemoved = undefined;
+            notifyOwner?.(this);
+            onRemoved?.(this);
+        }
     }
 }

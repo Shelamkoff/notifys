@@ -744,3 +744,97 @@ test('an expanded header from a failed action render cannot close the retried no
         notifier.destroy();
     }
 });
+
+test('hover on a discarded render cannot pause the retried notification', t => {
+    t.mock.timers.enable();
+    const notifier = new Notifier();
+    let discarded;
+    class RetriedNotification extends Notification {
+        doRender() {
+            const node = super.doRender();
+            if (!discarded) {
+                discarded = node;
+                const add = node.addEventListener.bind(node);
+                node.addEventListener = (name, listener) => {
+                    if (name === 'focusout') throw new Error('registration failed');
+                    add(name, listener);
+                };
+            }
+            return node;
+        }
+    }
+    const item = new RetriedNotification({message: 'retry', duration: 100});
+    try {
+        assert.throws(() => notifier.notify(item), /registration failed/);
+        notifier.notify(item);
+        discarded.dispatchEvent({type: 'mouseenter'});
+        t.mock.timers.tick(100);
+        assert.equal(notifier.firstNotify, null);
+    } finally {
+        notifier.destroy();
+    }
+});
+
+test('a failed removal handler reset does not skip custom notification teardown', () => {
+    const notifier = new Notifier();
+    const failure = new Error('cannot clear handler');
+    let destroyed = 0;
+    const item = {
+        options: {message: 'custom'},
+        render() { return document.createElement('div'); },
+        set onRemoved(value) { if (value === undefined) throw failure; },
+        destroy() { destroyed++; },
+    };
+    notifier.notify(item);
+    assert.throws(() => notifier.destroy(), error => error === failure);
+    assert.equal(destroyed, 1);
+    assert.equal(document.body.children.length, 0);
+});
+
+test('resetting a custom removal handler cannot destroy a new mount', () => {
+    const owner = new Notifier();
+    const target = new Notifier();
+    let handler;
+    let transfer = true;
+    const item = {
+        options: {message: 'custom'},
+        render() { return this.element = document.createElement('div'); },
+        unsetElement() {
+            this.element.remove();
+            this.element = undefined;
+            handler?.(this);
+        },
+        set onRemoved(value) {
+            if (value === undefined && transfer) {
+                transfer = false;
+                this.unsetElement();
+                target.notify(this);
+            } else handler = value;
+        },
+    };
+    owner.notify(item);
+    try {
+        owner.destroy();
+        assert.equal(target.firstNotify, item);
+        assert.ok(item.element);
+    } finally {
+        target.destroy();
+    }
+});
+
+test('a DOM removal error still releases the queue and reports removal once', () => {
+    const notifier = new Notifier();
+    const item = notifier.simple({message: 'remove', duration: 0});
+    const failure = new Error('removal failed');
+    let removed = 0;
+    item.onRemoved = () => { removed++; };
+    item.element.remove = () => { throw failure; };
+    try {
+        assert.throws(() => notifier.remove(item), error => error === failure);
+        item.destroy();
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(removed, 1);
+    } finally {
+        notifier.destroy();
+    }
+});

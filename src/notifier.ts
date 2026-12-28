@@ -157,8 +157,12 @@ export class Notifier {
             closeNotifications(this.queue.splice(0), notification => {
                 const detach = mounts.get(notification);
                 try {
-                    setNotifierRemovalHandler(notification, undefined);
-                    this.destroyNotification(notification);
+                    try {
+                        setNotifierRemovalHandler(notification, undefined);
+                    } finally {
+                        // A custom setter may have detached and remounted the same object.
+                        if (mounts.get(notification) === detach) this.destroyNotification(notification);
+                    }
                 } finally {
                     if (mounts.get(notification) === detach) mounts.delete(notification);
                 }
