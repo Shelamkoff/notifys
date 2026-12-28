@@ -222,7 +222,6 @@ export class Notification implements INotification {
         if (this._options.duration <= 0) return;
 
         this.remainingMs = this._options.duration;
-        this.armLifetimeTimer();
 
         const attempt = this.renderAttempt;
         let hovered = false;
@@ -262,6 +261,10 @@ export class Notification implements INotification {
             focused = false;
             updatePause();
         });
+
+        // Initial registration can synchronously move focus or trigger hover,
+        // just like a later resume. Install both listeners before arming.
+        this.armLifetimeTimer();
     }
 
     private armLifetimeTimer(): void {

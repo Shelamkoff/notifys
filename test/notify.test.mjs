@@ -1086,3 +1086,25 @@ for (const action of ['destroy', 'unsetElement']) {
         });
     }
 }
+
+test('focus acquired during the first lifetime registration suspends dismissal', t => {
+    const item = new Notification({message: 'initial focus', duration: 300});
+    const timers = new Map();
+    let next = 0;
+    t.mock.method(window, 'setTimeout', callback => {
+        const handle = ++next;
+        timers.set(handle, callback);
+        if (handle === 1) item.element.dispatchEvent({type: 'focusin'});
+        return handle;
+    });
+    t.mock.method(window, 'clearTimeout', id => timers.delete(id));
+    try {
+        const element = item.render();
+        assert.equal(timers.size, 0);
+        assert.equal(findByClass(element, 'notify__progress').style.animationPlayState, 'paused');
+        element.dispatchEvent({type: 'focusout', relatedTarget: document.body});
+        assert.equal(timers.size, 1);
+        assert.equal(findByClass(element, 'notify__progress').style.animationPlayState, 'running');
+    } finally { item.destroy(); }
+    assert.equal(timers.size, 0);
+});

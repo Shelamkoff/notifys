@@ -206,7 +206,6 @@ export class Notification {
         if (this._options.duration <= 0)
             return;
         this.remainingMs = this._options.duration;
-        this.armLifetimeTimer();
         const attempt = this.renderAttempt;
         let hovered = false;
         let focused = false;
@@ -251,6 +250,9 @@ export class Notification {
             focused = false;
             updatePause();
         });
+        // Initial registration can synchronously move focus or trigger hover,
+        // just like a later resume. Install both listeners before arming.
+        this.armLifetimeTimer();
     }
     armLifetimeTimer() {
         this.clearTimer('lifetimeTimer');
