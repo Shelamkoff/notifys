@@ -237,9 +237,25 @@ export class Notification implements INotification {
                 return;
             }
             if (this.lifetimeTimer !== undefined) return;
-            if (progressBar) progressBar.style.animationPlayState = 'running';
-            if (this.remainingMs <= 0) this.unsetElement();
-            else this.armLifetimeTimer();
+            if (this.remainingMs <= 0) {
+                this.unsetElement();
+                return;
+            }
+            try {
+                this.armLifetimeTimer();
+            } catch (error) {
+                // A failed resume is retryable, but there is no countdown
+                // until a timer has actually been armed.
+                if (progressBar && this.state === 'visible' && this.renderAttempt === attempt && this.lifetimeTimer === undefined) {
+                    progressBar.style.animationPlayState = 'paused';
+                }
+                throw error;
+            }
+            // Registration may synchronously pause, close or retire the
+            // notification. Only a still-owned timer may resume progress.
+            if (progressBar && this.state === 'visible' && this.renderAttempt === attempt && this.lifetimeTimer !== undefined) {
+                progressBar.style.animationPlayState = 'running';
+            }
         };
 
         if (this._options.pauseOnHover) {

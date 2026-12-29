@@ -1155,21 +1155,38 @@ test('focus acquired during timer registration pauses the notification until foc
     assert.equal(timers.size, 0);
 });
 
-test('a failed resume leaves no phantom timer blocking the next resume', t => {
+test('a failed resume keeps progress paused and permits the remaining lifetime to resume', t => {
     const item = new Notification({message: 'retry timer', duration: 300});
     let attempts = 0;
-    t.mock.method(window, 'setTimeout', () => {
+    let time = 0;
+    const timers = new Map();
+    t.mock.method(performance, 'now', () => time);
+    t.mock.method(window, 'setTimeout', (callback, delay) => {
         if (++attempts === 2) throw new Error('timer unavailable');
+        timers.set(attempts, {callback, delay});
         return attempts;
     });
-    t.mock.method(window, 'clearTimeout', () => {});
+    t.mock.method(window, 'clearTimeout', handle => timers.delete(handle));
     const element = item.render();
+    const progress = findByClass(element, 'notify__progress');
     try {
+        time = 40;
         element.dispatchEvent({type: 'mouseenter'});
+        assert.equal(timers.size, 0);
+        assert.equal(progress.style.animationPlayState, 'paused');
+        time = 80;
         assert.throws(() => element.dispatchEvent({type: 'mouseleave'}), /timer unavailable/);
+        assert.equal(timers.size, 0);
+        assert.equal(progress.style.animationPlayState, 'paused');
+        assert.equal(item.element, element);
+        time = 150;
         element.dispatchEvent({type: 'focusout', relatedTarget: document.body});
         assert.equal(attempts, 3);
+        assert.equal(timers.size, 1);
+        assert.equal(timers.get(3).delay, 260);
+        assert.equal(progress.style.animationPlayState, 'running');
     } finally { item.destroy(); }
+    assert.equal(timers.size, 0);
 });
 
 for (const action of ['destroy', 'unsetElement']) {
