@@ -28,6 +28,7 @@ export class Notification {
     renderAttempt = 0;
     lifetimeTimer;
     exitFallbackTimer;
+    focusReconcileTimer;
     exitMotionCleanup;
     appearFrame;
     remainingMs = 0;
@@ -220,6 +221,9 @@ export class Notification {
         const attempt = this.renderAttempt;
         let hovered = false;
         let focused = false;
+        let focusRevision = 0;
+        const currentFocus = (revision) => this.state === 'visible' && this.renderAttempt === attempt &&
+            this._element === element && focusRevision === revision;
         let progressAnimation;
         const synchronizeProgress = () => {
             if (!progressBar || !progressBar.isConnected)
@@ -319,13 +323,44 @@ export class Notification {
         // A custom action can stop focus events from bubbling. Observe
         // actual focus on this notification before descendant handlers run.
         element.addEventListener('focusin', () => {
+            const revision = ++focusRevision;
+            if (!currentFocus(revision))
+                return;
+            this.clearTimer('focusReconcileTimer');
+            if (!currentFocus(revision))
+                return;
             focused = true;
             updatePause();
         }, { capture: true });
         element.addEventListener('focusout', event => {
+            const revision = ++focusRevision;
+            if (!currentFocus(revision))
+                return;
+            this.clearTimer('focusReconcileTimer');
+            if (!currentFocus(revision))
+                return;
             const target = event.relatedTarget;
             // Adopted controls keep their original realm's Node prototype.
-            if (target && 'nodeType' in target && element.contains(target))
+            if (target && 'nodeType' in target && element.contains(target)) {
+                const doc = element.ownerDocument;
+                if (focused && element.isConnected && doc && 'activeElement' in doc && currentFocus(revision)) {
+                    // The internal destination is only provisional: a custom
+                    // focusout handler can divert it before focusin is emitted.
+                    // A microtask may run between trusted event listeners, so
+                    // check once in a later task unless focusin/out supersedes it.
+                    this.scheduleTimeout('focusReconcileTimer', 0, 0, () => {
+                        if (!currentFocus(revision) || !element.isConnected || element.ownerDocument !== doc)
+                            return;
+                        const containsFocus = element.contains(doc.activeElement);
+                        if (!currentFocus(revision) || focused === containsFocus)
+                            return;
+                        focused = containsFocus;
+                        updatePause();
+                    });
+                }
+                return;
+            }
+            if (!currentFocus(revision))
                 return;
             focused = false;
             updatePause();
@@ -345,7 +380,7 @@ export class Notification {
     scheduleTimeout(timer, delay, deadline, finish) {
         // Browsers truncate delays to signed 32-bit integers. Recheck the
         // deadline between chunks in case a background tab woke up late.
-        const expected = timer === 'lifetimeTimer' ? 'visible' : 'closing';
+        const expected = timer === 'exitFallbackTimer' ? 'closing' : 'visible';
         if (this.state !== expected)
             return;
         // Publish ownership first. A scheduler hook can pause or close the
@@ -461,11 +496,16 @@ export class Notification {
             }
             finally {
                 try {
-                    if (frame !== undefined)
-                        cancelAnimationFrame(frame);
+                    this.clearTimer('focusReconcileTimer');
                 }
                 finally {
-                    exitMotion?.();
+                    try {
+                        if (frame !== undefined)
+                            cancelAnimationFrame(frame);
+                    }
+                    finally {
+                        exitMotion?.();
+                    }
                 }
             }
         }

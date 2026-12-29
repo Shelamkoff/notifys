@@ -1933,3 +1933,136 @@ test('a failed exit preference unsubscription still releases the notification an
         assert.equal(removed, 1);
     } finally { notifier.destroy(); }
 });
+
+function trackFocusTimers(t) {
+    const pending = new Map(), created = [], cleared = [];
+    let next = 0;
+    t.mock.method(window, 'setTimeout', (callback, delay) => {
+        const timer = {id: ++next, callback, delay};
+        created.push(timer);
+        pending.set(timer.id, timer);
+        return timer.id;
+    });
+    t.mock.method(window, 'clearTimeout', id => { cleared.push(id); pending.delete(id); });
+    return {pending, created, cleared, run(timer) { pending.delete(timer.id); timer.callback(); }};
+}
+
+for (const operation of ['redirect', 'complete-focus', 'destroy', 'remove']) {
+    test(`internal focus reconciliation belongs to its current mount: ${operation}`, t => {
+        const timers = trackFocusTimers(t);
+        const notifier = new Notifier();
+        const action = document.createElement('button');
+        const item = notifier.simple({message: operation, duration: 1000, renderActions: () => action});
+        const element = item.element;
+        element.isConnected = true;
+        element.ownerDocument = {activeElement: action};
+        const progress = findByClass(element, 'notify__progress');
+        let removed = 0;
+        item.onRemoved = () => removed++;
+        try {
+            element.dispatchEvent({type: 'focusin'});
+            assert.equal(timers.pending.size, 0);
+            element.dispatchEvent({type: 'focusout', relatedTarget: action});
+            assert.equal(timers.pending.size, 1);
+            const task = [...timers.pending.values()][0];
+            assert.equal(task.delay, 0);
+            assert.equal(progress.style.animationPlayState, 'paused');
+            if (operation === 'redirect') {
+                element.ownerDocument.activeElement = document.body;
+                timers.run(task);
+                assert.equal(progress.style.animationPlayState, 'running');
+                assert.equal(timers.pending.size, 1);
+                const lifetime = [...timers.pending.values()][0];
+                assert.ok(lifetime.delay > 0);
+                timers.run(lifetime);
+                assert.equal(item.element, undefined);
+                assert.equal(removed, 1);
+            } else {
+                if (operation === 'complete-focus') element.dispatchEvent({type: 'focusin'});
+                else if (operation === 'destroy') notifier.destroy();
+                else notifier.remove(item);
+                assert.ok(timers.cleared.includes(task.id));
+                assert.equal(timers.pending.size, 0);
+                const count = timers.created.length;
+                element.ownerDocument.activeElement = document.body;
+                task.callback();
+                assert.equal(timers.created.length, count, 'a retired task cannot arm a lifetime timer');
+                assert.equal(removed, operation === 'complete-focus' ? 0 : 1);
+                if (operation === 'complete-focus') {
+                    assert.equal(progress.style.animationPlayState, 'paused');
+                    assert.equal(notifier.firstNotify, item);
+                } else assert.equal(notifier.firstNotify, null);
+            }
+        } finally { notifier.destroy(); }
+    });
+}
+
+test('a stale focusout callback from a discarded render cannot cancel a later reconciliation task', t => {
+    const timers = trackFocusTimers(t);
+    const notifier = new Notifier();
+    const actions = [];
+    const notification = new Notification({message: 'Retry', duration: 1000, renderActions() {
+        const action = document.createElement('button'); actions.push(action); return action;
+    }});
+    const set = window.setTimeout;
+    let discarded;
+    t.mock.method(window, 'setTimeout', (callback, delay) => {
+        if (!discarded) {
+            discarded = actions[0].parentElement.parentElement;
+            throw Error('failed first timer registration');
+        }
+        return set(callback, delay);
+    });
+    try {
+        assert.throws(() => notifier.notify(notification), /failed first timer registration/);
+        notifier.notify(notification);
+        const element = notification.element;
+        element.isConnected = true;
+        element.ownerDocument = {activeElement: actions[1]};
+        element.dispatchEvent({type: 'focusin'});
+        element.dispatchEvent({type: 'focusout', relatedTarget: actions[1]});
+        const task = [...timers.pending.values()][0];
+        assert.equal(task.delay, 0);
+        discarded.dispatchEvent({type: 'focusin'});
+        discarded.dispatchEvent({type: 'focusout', relatedTarget: actions[0]});
+        assert.equal(timers.pending.get(task.id), task);
+        element.ownerDocument.activeElement = document.body;
+        timers.run(task);
+        assert.equal(findByClass(element, 'notify__progress').style.animationPlayState, 'running');
+        assert.equal(notifier.firstNotify, notification);
+    } finally { notifier.destroy(); }
+});
+
+for (const operation of ['focusin', 'destroy']) {
+    test(`reentrant ${operation} during reconciliation scheduling cancels the returned handle`, t => {
+        const timers = trackFocusTimers(t);
+        const notifier = new Notifier();
+        const action = document.createElement('button');
+        const item = notifier.simple({message: operation, duration: 1000, renderActions: () => action});
+        const element = item.element;
+        element.isConnected = true;
+        element.ownerDocument = {activeElement: action};
+        element.dispatchEvent({type: 'focusin'});
+        const set = window.setTimeout;
+        t.mock.method(window, 'setTimeout', (callback, delay) => {
+            const id = set(callback, delay);
+            if (delay === 0) {
+                if (operation === 'focusin') element.dispatchEvent({type: 'focusin'});
+                else notifier.destroy();
+            }
+            return id;
+        });
+        try {
+            element.dispatchEvent({type: 'focusout', relatedTarget: action});
+            const task = timers.created.at(-1);
+            assert.equal(task.delay, 0);
+            assert.ok(timers.cleared.includes(task.id));
+            assert.equal(timers.pending.size, 0);
+            const count = timers.created.length;
+            element.ownerDocument.activeElement = document.body;
+            task.callback();
+            assert.equal(timers.created.length, count);
+            assert.equal(notifier.firstNotify, operation === 'focusin' ? item : null);
+        } finally { notifier.destroy(); }
+    });
+}

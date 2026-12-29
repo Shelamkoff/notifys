@@ -9,6 +9,7 @@ export declare class Notification implements INotification {
     private renderAttempt;
     private lifetimeTimer;
     private exitFallbackTimer;
+    private focusReconcileTimer;
     private exitMotionCleanup;
     private appearFrame;
     private remainingMs;

@@ -472,3 +472,113 @@ test('initial progress alignment is optional and cannot retire newer mounts or o
     }
     assert.equal(await page.locator('.notify__container').count(), 0);
 });
+
+test('native focusout redirects an intended internal transfer to its actual destination', {timeout: 60000}, async t => {
+    const page = await browser.newPage({viewport: {width: 800, height: 600}});
+    t.after(() => page.close());
+    await page.clock.install({time: new Date('2026-01-01T00:00:00Z')});
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+    await page.route(`${base}**`, async route => {
+        const name = new URL(route.request().url()).pathname.slice(1);
+        if (!name) {
+            await route.fulfill({contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="/notify.css"><button id="outside">Outside</button>'});
+            return;
+        }
+        assert.match(name, /^[\w.-]+\.(js|css)$/);
+        await route.fulfill({
+            contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+            body: await readFile(new URL(`../../dist/${name}`, import.meta.url)),
+        });
+    });
+    await page.goto(base);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const read = () => page.evaluate(() => {
+        const {owner, sibling, item, other, removed, a, b, c, events} = window.redirectCase;
+        return {
+            active: [a, b, c].find(button => button.getRootNode().activeElement === button)?.id ?? document.activeElement?.id,
+            alive: Boolean(item.element), otherAlive: Boolean(other.element),
+            progress: item.element?.querySelector('.notify__progress')?.style.animationPlayState,
+            otherProgress: other.element?.querySelector('.notify__progress')?.style.animationPlayState,
+            queue: owner.firstNotify === item && owner.lastNotify === item,
+            otherQueue: sibling.firstNotify === other && sibling.lastNotify === other,
+            removed: [...removed], events: [...events],
+        };
+    });
+    for (const expand of [false, true]) for (const mode of ['light', 'open', 'closed']) for (const redirect of ['outside', 'other', 'inside', 'none', 'outside-hover']) {
+        const label = JSON.stringify({expand, mode, redirect});
+        await page.evaluate(async ({expand, mode, redirect}) => {
+            const {Notifier} = await import('/index.js');
+            const owner = new Notifier('top-left');
+            const sibling = new Notifier('bottom-right');
+            const removed = [], events = [];
+            const other = sibling.simple({message: 'Other', duration: 2000, pauseOnHover: false,
+                renderActions() { const button = document.createElement('button'); button.id = 'other'; button.textContent = 'Other'; return button; }});
+            let a, b, c;
+            const item = owner.simple({message: 'Redirect', duration: 1000, pauseOnHover: redirect === 'outside-hover', expand,
+                renderActions() {
+                    const actions = document.createElement('div');
+                    for (const id of ['a', 'b', 'c']) {
+                        const root = mode === 'light' ? actions : actions.appendChild(document.createElement('span')).attachShadow({mode});
+                        const button = root.appendChild(document.createElement('button'));
+                        button.id = id; button.textContent = id;
+                        if (id === 'a') a = button;
+                        else if (id === 'b') b = button;
+                        else c = button;
+                    }
+                    a.addEventListener('focusout', event => {
+                        events.push({trusted: event.isTrusted, related: event.relatedTarget !== null});
+                        if (redirect === 'outside' || redirect === 'outside-hover') document.querySelector('#outside').focus();
+                        else if (redirect === 'other') other.element.querySelector('#other').focus();
+                        else if (redirect === 'inside') c.focus();
+                    }, {once: true});
+                    return actions;
+                }});
+            item.onRemoved = () => removed.push('A');
+            other.onRemoved = () => removed.push('B');
+            window.redirectCase = {owner, sibling, item, other, removed, a, b, c, events};
+        }, {expand, mode, redirect});
+        try {
+            await page.clock.runFor(200);
+            await page.evaluate(() => window.redirectCase.a.focus());
+            assert.equal((await read()).progress, 'paused', label);
+            await page.clock.runFor(1100);
+            assert.equal((await read()).alive, true, label);
+            if (redirect === 'outside-hover') {
+                const box = await page.locator('.notify__container.top-left .notify').boundingBox();
+                await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            }
+            // Trusted Tab attempts the internal A→B transfer; the custom
+            // focusout callback can synchronously divert its final target.
+            await page.keyboard.press('Tab');
+            await page.clock.runFor(1);
+            const transferred = await read();
+            const expected = redirect === 'other' ? 'other' : redirect === 'inside' ? 'c' : redirect === 'none' ? 'b' : 'outside';
+            const held = redirect === 'inside' || redirect === 'none' || redirect === 'outside-hover';
+            assert.equal(transferred.active, expected, label);
+            assert.deepEqual(transferred.events, [{trusted: true, related: true}], label);
+            assert.equal(transferred.progress, held ? 'paused' : 'running', label);
+            assert.equal(transferred.otherProgress, redirect === 'other' ? 'paused' : 'running', label);
+            if (held) {
+                await page.clock.runFor(900);
+                assert.equal((await read()).alive, true, label);
+                if (redirect === 'outside-hover') await page.mouse.move(799, 599);
+                else await page.locator('#outside').focus();
+                assert.equal((await read()).progress, 'running', label);
+            }
+            await page.clock.runFor(700);
+            assert.equal((await read()).alive, true, label);
+            await page.clock.runFor(150);
+            const finished = await read();
+            assert.equal(finished.alive, false, label);
+            assert.equal(finished.queue, false, label);
+            assert.equal(finished.removed.filter(value => value === 'A').length, 1, label);
+            if (redirect === 'other') assert.deepEqual([finished.otherAlive, finished.otherQueue, finished.otherProgress], [true, true, 'paused'], label);
+        } finally {
+            await page.evaluate(() => { window.redirectCase.owner.destroy(); window.redirectCase.sibling.destroy(); });
+            await page.mouse.move(1, 1);
+        }
+    }
+    assert.deepEqual(errors, []);
+    assert.equal(await page.locator('.notify__container').count(), 0);
+});

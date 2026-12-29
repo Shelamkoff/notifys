@@ -52,7 +52,7 @@ notifier.success({
 });
 ```
 
-`duration` is in milliseconds and defaults to `3000`. Set it to `0` to keep a notification open until it is closed manually. `showProgress` and `pauseOnHover` default to `true`. A notification also pauses while it contains keyboard focus. The standard progress indicator follows the remaining lifetime, including before the first rendered frame and across pauses, when native CSS animation timing is available. Custom animation timing and older engines retain their CSS-only behavior.
+`duration` is in milliseconds and defaults to `3000`. Set it to `0` to keep a notification open until it is closed manually. `showProgress` and `pauseOnHover` default to `true`. A notification also pauses while it contains keyboard focus. If an observed internal focus transfer is synchronously redirected by a custom action, the notification reconciles that transfer against the actual focused element in its document. The standard progress indicator follows the remaining lifetime, including before the first rendered frame and across pauses, when native CSS animation timing is available. Custom animation timing and older engines retain their CSS-only behavior.
 
 `classes` adds CSS classes to the notification. `appearAnimation` and `disappearAnimation` accept animate.css names with or without the `animate__` prefix. Load the animation stylesheet separately when using those classes. Reduced-motion preferences suppress visible animation and hide the progress indicator without restarting the underlying lifetime countdown when the preference changes. If reduced motion suppresses an exit animation already in progress, that closing notification is removed immediately rather than reappearing until the animation timeout.
 

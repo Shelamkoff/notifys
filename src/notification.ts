@@ -2,7 +2,7 @@ import {createCloseIcon, createDefaultIcon, NotificationClass} from './icons.js'
 import type {INotification, LifecycleState, NormalizedNotificationOptions, NotificationOptions, OnRemovedHandler} from './types.js';
 import {ANIMATION_FALLBACK_BUFFER_MS, copyOptions, maximumAnimationTime, normalizeAnimationName, normalizeDuration, now} from './utils.js';
 
-type TimerName = 'lifetimeTimer' | 'exitFallbackTimer';
+type TimerName = 'lifetimeTimer' | 'exitFallbackTimer' | 'focusReconcileTimer';
 type PendingTimer = {handle?: number};
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -34,6 +34,7 @@ export class Notification implements INotification {
     private renderAttempt = 0;
     private lifetimeTimer: PendingTimer | undefined;
     private exitFallbackTimer: PendingTimer | undefined;
+    private focusReconcileTimer: PendingTimer | undefined;
     private exitMotionCleanup: (() => void) | undefined;
     private appearFrame: number | undefined;
     private remainingMs = 0;
@@ -237,6 +238,9 @@ export class Notification implements INotification {
         const attempt = this.renderAttempt;
         let hovered = false;
         let focused = false;
+        let focusRevision = 0;
+        const currentFocus = (revision: number): boolean => this.state === 'visible' && this.renderAttempt === attempt &&
+            this._element === element && focusRevision === revision;
         let progressAnimation: CSSAnimation | undefined;
         const synchronizeProgress = (): void => {
             if (!progressBar || !progressBar.isConnected) return;
@@ -324,13 +328,38 @@ export class Notification implements INotification {
         // A custom action can stop focus events from bubbling. Observe
         // actual focus on this notification before descendant handlers run.
         element.addEventListener('focusin', () => {
+            const revision = ++focusRevision;
+            if (!currentFocus(revision)) return;
+            this.clearTimer('focusReconcileTimer');
+            if (!currentFocus(revision)) return;
             focused = true;
             updatePause();
         }, {capture: true});
         element.addEventListener('focusout', event => {
+            const revision = ++focusRevision;
+            if (!currentFocus(revision)) return;
+            this.clearTimer('focusReconcileTimer');
+            if (!currentFocus(revision)) return;
             const target = event.relatedTarget;
             // Adopted controls keep their original realm's Node prototype.
-            if (target && 'nodeType' in target && element.contains(target as Node)) return;
+            if (target && 'nodeType' in target && element.contains(target as Node)) {
+                const doc = element.ownerDocument;
+                if (focused && element.isConnected && doc && 'activeElement' in doc && currentFocus(revision)) {
+                    // The internal destination is only provisional: a custom
+                    // focusout handler can divert it before focusin is emitted.
+                    // A microtask may run between trusted event listeners, so
+                    // check once in a later task unless focusin/out supersedes it.
+                    this.scheduleTimeout('focusReconcileTimer', 0, 0, () => {
+                        if (!currentFocus(revision) || !element.isConnected || element.ownerDocument !== doc) return;
+                        const containsFocus = element.contains(doc.activeElement);
+                        if (!currentFocus(revision) || focused === containsFocus) return;
+                        focused = containsFocus;
+                        updatePause();
+                    });
+                }
+                return;
+            }
+            if (!currentFocus(revision)) return;
             focused = false;
             updatePause();
         }, {capture: true});
@@ -357,7 +386,7 @@ export class Notification implements INotification {
     ): void {
         // Browsers truncate delays to signed 32-bit integers. Recheck the
         // deadline between chunks in case a background tab woke up late.
-        const expected = timer === 'lifetimeTimer' ? 'visible' : 'closing';
+        const expected = timer === 'exitFallbackTimer' ? 'closing' : 'visible';
         if (this.state !== expected) return;
         // Publish ownership first. A scheduler hook can pause or close the
         // notification before setTimeout returns its handle.
@@ -459,9 +488,13 @@ export class Notification implements INotification {
                 this.clearTimer('exitFallbackTimer');
             } finally {
                 try {
-                    if (frame !== undefined) cancelAnimationFrame(frame);
+                    this.clearTimer('focusReconcileTimer');
                 } finally {
-                    exitMotion?.();
+                    try {
+                        if (frame !== undefined) cancelAnimationFrame(frame);
+                    } finally {
+                        exitMotion?.();
+                    }
                 }
             }
         }
