@@ -530,9 +530,11 @@ export class Notification implements INotification {
             notifyOwner?.(this);
             if (onRemoved) {
                 // Preserve synchronous throws while observing asynchronous callback failures.
-                void Promise.resolve(onRemoved(this)).catch(error => {
-                    console.error('Notifys: onRemoved callback rejected', error);
-                });
+                void Promise.resolve(onRemoved(this))
+                    .catch(error => console.error('Notifys: onRemoved callback rejected', error))
+                    .catch(() => {
+                        // Reporting is best-effort, including asynchronous host loggers.
+                    });
             }
         }
     }

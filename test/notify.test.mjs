@@ -715,6 +715,64 @@ test('rejecting asynchronous removal observers report their failure without inte
     }
 });
 
+for (const expanded of [false, true]) {
+    for (const operation of ['remove', 'destroy', 'expire']) {
+        for (const logger of ['normal', 'throws', 'rejects', 'thenable']) {
+            test(`async removal reporter is best-effort (${expanded ? 'expanded' : 'simple'}, ${operation}, ${logger})`, async t => {
+                const notifier = new Notifier();
+                const independent = new Notifier(Position.bottomRight);
+                const sibling = independent.simple({message: 'Independent', duration: 0});
+                const item = notifier.simple({
+                    message: 'Observer', expand: expanded, duration: operation === 'expire' ? 1 : 0,
+                    showProgress: false,
+                });
+                const observerError = new Error('ordinary async observer failure');
+                const loggerError = new Error('application logger failure');
+                const reported = [];
+                const removed = [];
+                let adopted = 0;
+                t.mock.method(console, 'error', function (...args) {
+                    reported.push({args, receiver: this});
+                    if (logger === 'throws') throw loggerError;
+                    if (logger === 'rejects') return Promise.reject(loggerError);
+                    if (logger === 'thenable') return {then(resolve, reject) { adopted++; reject(loggerError); }};
+                });
+                item.onRemoved = async function (value) {
+                    removed.push({value, receiver: this});
+                    throw observerError;
+                };
+
+                try {
+                    if (operation === 'remove') notifier.remove(item);
+                    if (operation === 'destroy') notifier.destroy();
+                    if (operation !== 'expire') {
+                        assert.equal(item.element, undefined);
+                        assert.equal(notifier.firstNotify, null);
+                    }
+                    // Let automatic expiry, the observer's rejection and any
+                    // asynchronous logger result settle. node:test reports
+                    // an unhandled rejection as a failure.
+                    await delay(30);
+                    assert.equal(item.element, undefined);
+                    assert.equal(notifier.firstNotify, null);
+                    assert.equal(notifier.lastNotify, null);
+                    assert.deepEqual(removed, [{value: item, receiver: undefined}]);
+                    assert.deepEqual(reported, [{
+                        args: ['Notifys: onRemoved callback rejected', observerError],
+                        receiver: console,
+                    }]);
+                    assert.equal(adopted, logger === 'thenable' ? 1 : 0);
+                    assert.equal(independent.firstNotify, sibling);
+                    assert.ok(sibling.element);
+                } finally {
+                    notifier.destroy();
+                    independent.destroy();
+                }
+            });
+        }
+    }
+}
+
 for (const operation of ['removeAll','destroy']) {
     test(operation + ' cannot close a new mount created during another removal', () => {
         const owner = new Notifier();
