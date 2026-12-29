@@ -16,6 +16,9 @@ const options: NotificationOptions = {
     },
 };
 const custom: INotification = new Notification(options);
+custom.onRemoved = async notification => {
+    await Promise.resolve(notification.options.message);
+};
 notifier.notify(custom);
 notifier.setPosition('bottom-left');
 notifier.remove(custom);

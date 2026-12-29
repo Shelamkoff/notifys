@@ -580,6 +580,38 @@ test('removeAll still removes other notifications when a removal observer throws
     }
 });
 
+test('rejecting asynchronous removal observers report their failure without interrupting cleanup', async t => {
+    const notifier = new Notifier();
+    const first = notifier.simple({message: 'Observer', duration: 0});
+    const last = notifier.simple({message: 'Still visible', duration: 0});
+    const failure = new Error('async removal observer failed');
+    const reported = [];
+    t.mock.method(console, 'error', (...args) => reported.push(args));
+    let reject;
+    const pending = new Promise((resolve, rejectPromise) => { reject = rejectPromise; });
+    const removed = [];
+    first.onRemoved = async value => {
+        removed.push(value);
+        await pending;
+    };
+
+    try {
+        notifier.removeAll();
+        assert.deepEqual(removed, [first]);
+        assert.equal(first.element, undefined);
+        assert.equal(last.element, undefined);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(document.body.children[0].children.length, 0);
+
+        reject(failure);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(reported, [['Notifys: onRemoved callback rejected', failure]]);
+        assert.deepEqual(removed, [first]);
+    } finally {
+        notifier.destroy();
+    }
+});
+
 for (const operation of ['removeAll','destroy']) {
     test(operation + ' cannot close a new mount created during another removal', () => {
         const owner = new Notifier();

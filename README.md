@@ -109,4 +109,4 @@ notifier.notify(notification);
 
 A `Notification` instance is single-use and can only be rendered once.
 
-Use `notification.element` to access the rendered element and `notification.options` to read its options. Set `notification.onRemoved` to run a callback after it is removed from the queue.
+Use `notification.element` to access the rendered element and `notification.options` to read its options. Set `notification.onRemoved` to run a callback after it is removed from the queue. For built-in notifications, synchronous exceptions still propagate to the caller of the removal operation; returned promises do not delay removal, and rejections are reported via `console.error`.

@@ -383,7 +383,12 @@ export class Notification {
             const onRemoved = this._onRemoved;
             this._onRemoved = undefined;
             notifyOwner?.(this);
-            onRemoved?.(this);
+            if (onRemoved) {
+                // Preserve synchronous throws while observing asynchronous callback failures.
+                void Promise.resolve(onRemoved(this)).catch(error => {
+                    console.error('Notifys: onRemoved callback rejected', error);
+                });
+            }
         }
     }
 }
