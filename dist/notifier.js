@@ -4,6 +4,22 @@ import { Notification, setNotifierRemovalHandler } from './notification.js';
 import { Position } from './types.js';
 import { assertPosition, copyOptions, mergeClasses, withDefaultIcon } from './utils.js';
 const mounts = new WeakMap();
+function unsetNotification(notification, mount) {
+    // Removing a custom element can synchronously re-enter the same notifier.
+    // Guard just this mount's active invocation, not the notification's later
+    // retry, asynchronous removal or new mount.
+    if (mount?.unsetting)
+        return;
+    if (mount)
+        mount.unsetting = true;
+    try {
+        notification.unsetElement();
+    }
+    finally {
+        if (mount)
+            mount.unsetting = false;
+    }
+}
 function insertNotification(notification, mount, element) {
     // A hook can close or remount the notification before appendChild finishes.
     // Reconcile the inserted node even if the host reports a late failure.
@@ -120,7 +136,7 @@ export class Notifier {
             // Reading an application getter can itself destroy the notifier.
             if (this.destroyed) {
                 mounts.delete(notification);
-                this.destroyNotification(notification);
+                this.destroyNotification(notification, mount);
                 return notification;
             }
             if (retired) {
@@ -148,7 +164,7 @@ export class Notifier {
     remove(notification) {
         if (!this.queue.includes(notification))
             return;
-        notification.unsetElement();
+        unsetNotification(notification, mounts.get(notification));
     }
     removeByIndex(index) {
         const notification = this.queue[index];
@@ -189,7 +205,7 @@ export class Notifier {
             // A custom removal setter or destroy hook may have transferred ownership.
             try {
                 if (mounts.get(notification) === mount)
-                    this.destroyNotification(notification);
+                    this.destroyNotification(notification, mount);
             }
             finally {
                 if (mounts.get(notification) === mount)
@@ -197,12 +213,12 @@ export class Notifier {
             }
         }
     }
-    destroyNotification(notification) {
+    destroyNotification(notification, mount) {
         const destroy = notification.destroy;
         if (destroy)
             destroy.call(notification);
         else
-            notification.unsetElement();
+            unsetNotification(notification, mount);
     }
     createNotification(options, type, defaultTitle) {
         const source = typeof options === 'string' ? { message: options } : copyOptions(options);

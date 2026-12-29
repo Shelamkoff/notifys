@@ -7,9 +7,23 @@ import {assertPosition, copyOptions, mergeClasses, withDefaultIcon} from './util
 interface Mount {
     container: HTMLElement;
     element?: HTMLElement;
+    unsetting?: boolean;
 }
 
 const mounts = new WeakMap<INotification, Mount>();
+
+function unsetNotification(notification: INotification, mount: Mount | undefined): void {
+    // Removing a custom element can synchronously re-enter the same notifier.
+    // Guard just this mount's active invocation, not the notification's later
+    // retry, asynchronous removal or new mount.
+    if (mount?.unsetting) return;
+    if (mount) mount.unsetting = true;
+    try {
+        notification.unsetElement();
+    } finally {
+        if (mount) mount.unsetting = false;
+    }
+}
 
 function insertNotification(notification: INotification, mount: Mount, element: HTMLElement): void {
     // A hook can close or remount the notification before appendChild finishes.
@@ -130,7 +144,7 @@ export class Notifier {
             // Reading an application getter can itself destroy the notifier.
             if (this.destroyed) {
                 mounts.delete(notification);
-                this.destroyNotification(notification);
+                this.destroyNotification(notification, mount);
                 return notification;
             }
             if (retired) {
@@ -155,7 +169,7 @@ export class Notifier {
 
     remove(notification: INotification): void {
         if (!this.queue.includes(notification)) return;
-        notification.unsetElement();
+        unsetNotification(notification, mounts.get(notification));
     }
 
     removeByIndex(index: number): void {
@@ -196,17 +210,17 @@ export class Notifier {
         } finally {
             // A custom removal setter or destroy hook may have transferred ownership.
             try {
-                if (mounts.get(notification) === mount) this.destroyNotification(notification);
+                if (mounts.get(notification) === mount) this.destroyNotification(notification, mount);
             } finally {
                 if (mounts.get(notification) === mount) mounts.delete(notification);
             }
         }
     }
 
-    private destroyNotification(notification: INotification): void {
+    private destroyNotification(notification: INotification, mount: Mount | undefined): void {
         const destroy = notification.destroy;
         if (destroy) destroy.call(notification);
-        else notification.unsetElement();
+        else unsetNotification(notification, mount);
     }
 
     private createNotification(options: string | NotificationOptions, type?: NotificationClass, defaultTitle?: string): INotification {

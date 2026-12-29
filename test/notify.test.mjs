@@ -1500,3 +1500,183 @@ test('teardown reads a custom destroy method once and calls it on the notificati
     assert.equal(disposed, 1);
     assert.equal(custom.element.parentElement, null);
 });
+
+for (const operation of ['remove', 'removeAll', 'destroy']) {
+    test(`reentrant ${operation} cannot invoke a structural removal twice for one mount`, () => {
+        const owner = new Notifier();
+        const target = new Notifier('bottom-right');
+        let element;
+        let handler;
+        let calls = 0;
+        const item = {
+            options: {message: 'Structural'},
+            get element() { return element; },
+            set onRemoved(value) { handler = value; },
+            render() { return element = document.createElement('div'); },
+            unsetElement() {
+                calls++;
+                element?.remove();
+                element = undefined;
+                handler?.(this);
+            },
+        };
+        owner.notify(item);
+        const initial = item.element;
+        const sentinel = owner.simple({message: 'Sentinel', duration: 0});
+        const remove = initial.remove.bind(initial);
+        let entered = false;
+        initial.remove = () => {
+            remove();
+            if (entered) return;
+            entered = true;
+            if (operation === 'remove') owner.remove(item);
+            else owner[operation]();
+            target.simple({message: 'Replacement', duration: 0});
+        };
+        try {
+            owner.remove(item);
+            assert.equal(calls, 1);
+            assert.equal(item.element, undefined);
+            assert.equal(initial.parentElement, null);
+            assert.equal(owner.firstNotify, operation === 'remove' ? sentinel : null);
+            assert.equal(target.firstNotify.options.message, 'Replacement');
+        } finally { owner.destroy(); target.destroy(); }
+    });
+}
+
+for (const retry of ['remove', 'destroy']) {
+    test(`a completed failed structural removal can be retried by ${retry}`, () => {
+        const owner = new Notifier();
+        const error = new Error('recoverable removal failure');
+        let calls = 0;
+        let element;
+        let handler;
+        const item = {
+            options: {message: 'Retry'},
+            get element() { return element; },
+            set onRemoved(value) { handler = value; },
+            render() { return element = document.createElement('div'); },
+            unsetElement() {
+                if (++calls === 1) throw error;
+                element.remove();
+                element = undefined;
+                handler?.(this);
+            },
+        };
+        owner.notify(item);
+        try {
+            assert.throws(() => owner.remove(item), cause => cause === error);
+            assert.equal(owner.firstNotify, item);
+            if (retry === 'remove') owner.remove(item);
+            else owner.destroy();
+            assert.equal(calls, 2);
+            assert.equal(owner.firstNotify, null);
+            assert.equal(item.element, undefined);
+        } finally { owner.destroy(); }
+    });
+}
+
+test('destroy still invokes an explicit structural destroy hook during its removal', () => {
+    const owner = new Notifier();
+    let element;
+    let handler;
+    let removals = 0;
+    let destroys = 0;
+    const item = {
+        options: {message: 'Explicit cleanup'},
+        get element() { return element; },
+        set onRemoved(value) { handler = value; },
+        render() { return element = document.createElement('div'); },
+        unsetElement() {
+            removals++;
+            owner.destroy();
+            element?.remove();
+            element = undefined;
+            handler?.(this);
+        },
+        destroy() {
+            destroys++;
+            element?.remove();
+        },
+    };
+    owner.notify(item);
+    owner.remove(item);
+    assert.deepEqual([removals, destroys], [1, 1]);
+    assert.equal(owner.firstNotify, null);
+    assert.equal(document.body.children.length, 0);
+});
+
+test('a structural notification can be remounted and removed by its new owner before its earlier removal returns', () => {
+    const owner = new Notifier();
+    const target = new Notifier();
+    const nodes = [];
+    let element;
+    let handler;
+    let transfer = true;
+    const item = {
+        options: {message: 'Transfer'},
+        get element() { return element; },
+        set onRemoved(value) { handler = value; },
+        render() {
+            element = document.createElement('div');
+            nodes.push(element);
+            return element;
+        },
+        unsetElement() {
+            element.remove();
+            element = undefined;
+            handler?.(this);
+            if (transfer) {
+                transfer = false;
+                target.notify(this);
+                target.remove(this);
+            }
+        },
+    };
+    owner.notify(item);
+    try {
+        owner.remove(item);
+        assert.equal(nodes.length, 2);
+        assert.ok(nodes.every(node => node.parentElement === null));
+        assert.equal(owner.firstNotify, null);
+        assert.equal(target.firstNotify, null);
+    } finally { owner.destroy(); target.destroy(); }
+});
+
+test('the synchronous removal guard does not change asynchronous structural removal ownership', async () => {
+    const owner = new Notifier();
+    let element;
+    let handler;
+    let calls = 0;
+    let complete;
+    const item = {
+        options: {message: 'Pending cleanup'},
+        get element() { return element; },
+        set onRemoved(value) { handler = value; },
+        render() { return element = document.createElement('div'); },
+        unsetElement() {
+            if (++calls === 1) {
+                complete = () => {
+                    element?.remove();
+                    element = undefined;
+                    handler?.(this);
+                };
+                return;
+            }
+            complete();
+        },
+    };
+    owner.notify(item);
+    const original = item.element;
+    try {
+        owner.remove(item);
+        await Promise.resolve();
+        assert.equal(owner.firstNotify, item);
+        assert.equal(original.parentElement, document.body.children[0]);
+        owner.destroy();
+        assert.equal(calls, 2, 'destroy still performs fallback teardown after remove returned');
+        assert.equal(owner.firstNotify, null);
+        assert.equal(item.element, undefined);
+        assert.equal(original.parentElement, null);
+    } finally { owner.destroy(); }
+});
