@@ -10,10 +10,14 @@ function unsetNotification(notification, mount) {
     // retry, asynchronous removal or new mount.
     if (mount?.unsetting)
         return;
+    const owner = mounts.get(notification);
     if (mount)
         mount.unsetting = true;
     try {
-        notification.unsetElement();
+        // A structural method can be an accessor that retires this mount.
+        const unset = notification.unsetElement;
+        if (mounts.get(notification) === owner)
+            Reflect.apply(unset, notification, []);
     }
     finally {
         if (mount)
@@ -214,9 +218,12 @@ export class Notifier {
         }
     }
     destroyNotification(notification, mount) {
+        const owner = mounts.get(notification);
         const destroy = notification.destroy;
+        if (mounts.get(notification) !== owner)
+            return;
         if (destroy)
-            destroy.call(notification);
+            Reflect.apply(destroy, notification, []);
         else
             unsetNotification(notification, mount);
     }

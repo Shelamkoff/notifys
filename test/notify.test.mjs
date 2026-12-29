@@ -1680,3 +1680,101 @@ test('the synchronous removal guard does not change asynchronous structural remo
         assert.equal(original.parentElement, null);
     } finally { owner.destroy(); }
 });
+
+for (const hook of ['destroy', 'unsetElement']) {
+    const paths = hook === 'destroy' ? ['destroy', 'rollback', 'destroyDuringRender'] :
+        ['remove', 'removeAll', 'destroy', 'rollback', 'destroyDuringRender'];
+    for (const path of paths) {
+        for (const transfer of [false, true]) {
+            test(`${hook} accessor during ${path} ${transfer ? 'cannot retire a new mount' : 'retains ordinary cleanup'}`, () => {
+                const owner = new Notifier();
+                const target = new Notifier('bottom-right');
+                const nodes = [];
+                const failure = new Error('insertion failed after mounting');
+                let current;
+                let handler;
+                let lastHandler;
+                let reads = 0;
+                let teardowns = 0;
+                let transferred = false;
+                const item = {
+                    options: {message: 'Structural notification'},
+                    get element() { return current; },
+                    set onRemoved(value) {
+                        handler = value;
+                        if (value) lastHandler = value;
+                    },
+                    render() {
+                        current = document.createElement('div');
+                        nodes.push(current);
+                        if (path === 'destroyDuringRender' && nodes.length === 1) owner.destroy();
+                        return current;
+                    },
+                    unsetElement() {
+                        assert.equal(this, item);
+                        teardowns++;
+                        current?.remove();
+                        current = undefined;
+                        handler?.(this);
+                    },
+                };
+                const teardown = item.unsetElement;
+                Object.defineProperty(item, hook, {
+                    get() {
+                        reads++;
+                        if (transfer && !transferred) {
+                            transferred = true;
+                            // The accessor synchronously retires the old element
+                            // and publishes a new mount before returning a hook.
+                            const detach = lastHandler;
+                            current?.remove();
+                            current = undefined;
+                            detach?.(this);
+                            target.notify(this);
+                        }
+                        return teardown;
+                    },
+                });
+                const source = document.body.children[0];
+
+                try {
+                    if (path === 'rollback') {
+                        const append = source.appendChild.bind(source);
+                        source.appendChild = node => { append(node); throw failure; };
+                        assert.throws(() => owner.notify(item), error => error === failure);
+                    } else if (path === 'destroyDuringRender') {
+                        owner.notify(item);
+                    } else {
+                        owner.notify(item);
+                        if (path === 'remove') owner.remove(item);
+                        else owner[path]();
+                    }
+                    assert.equal(reads, 1, 'read the teardown hook once');
+                    assert.equal(owner.firstNotify, null);
+                    assert.equal(owner.lastNotify, null);
+                    assert.equal(nodes[0].parentElement, null);
+                    if (transfer) {
+                        assert.equal(teardowns, 0, 'old teardown must not run on the new mount');
+                        assert.equal(nodes.length, 2);
+                        assert.equal(target.firstNotify, item);
+                        assert.equal(target.lastNotify, item);
+                        assert.equal(item.element, nodes[1]);
+                        assert.equal(nodes[1].parentElement, document.body.children.find(node => node.classList.contains('bottom-right')));
+                        target.remove(item);
+                        assert.equal(reads, hook === 'unsetElement' ? 2 : 1);
+                    } else {
+                        assert.equal(nodes.length, 1);
+                    }
+                    assert.equal(teardowns, 1);
+                    assert.equal(item.element, undefined);
+                    assert.equal(target.firstNotify, null);
+                    assert.equal(target.lastNotify, null);
+                    assert.ok(nodes.every(node => node.parentElement === null));
+                } finally {
+                    owner.destroy();
+                    target.destroy();
+                }
+            });
+        }
+    }
+}
