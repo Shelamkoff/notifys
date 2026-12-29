@@ -54,7 +54,7 @@ notifier.success({
 
 `duration` is in milliseconds and defaults to `3000`. Set it to `0` to keep a notification open until it is closed manually. `showProgress` and `pauseOnHover` default to `true`. A notification also pauses while it contains keyboard focus.
 
-`classes` adds CSS classes to the notification. `appearAnimation` and `disappearAnimation` accept animate.css names with or without the `animate__` prefix. Load the animation stylesheet separately when using those classes. Reduced-motion preferences suppress animation and the progress indicator.
+`classes` adds CSS classes to the notification. `appearAnimation` and `disappearAnimation` accept animate.css names with or without the `animate__` prefix. Load the animation stylesheet separately when using those classes. Reduced-motion preferences suppress visible animation and hide the progress indicator without restarting the underlying lifetime countdown when the preference changes.
 
 ## Expanded notifications and actions
 

@@ -21,3 +21,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Native browser progress
+        if: matrix.node-version == 24
+        run: |
+          browser=$(command -v google-chrome || command -v chromium || true)
+          if [ -n "$browser" ]; then
+            NOTIFYS_CHROMIUM_EXECUTABLE_PATH="$browser" npm run test:browser
+          else
+            npx playwright-core install --with-deps chromium
+            npm run test:browser
+          fi

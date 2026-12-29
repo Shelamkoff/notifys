@@ -370,7 +370,8 @@
     }
 
     .notify .notify__progress {
-        display: none;
+        /* Hide the motion without restarting the lifetime animation when preferences change. */
+        visibility: hidden;
     }
 
     .notify button.btn-close::before,
