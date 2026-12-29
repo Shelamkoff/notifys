@@ -120,6 +120,11 @@
     overflow-wrap: anywhere;
 }
 
+/* Constrain intrinsic message images without overriding their height. */
+.notify__message img {
+    max-inline-size: 100%;
+}
+
 /* Preserve preformatted whitespace without letting an unbroken line hide controls. */
 .notify__message pre {
     white-space: pre-wrap;

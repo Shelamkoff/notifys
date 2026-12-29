@@ -500,3 +500,78 @@ for (const width of [320, 375, 500]) {
         }
     });
 }
+
+
+for (const width of [320, 375, 800]) {
+    test(`intrinsic message images fit without displacing standard controls (${width}px)`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
+        await page.setViewportSize({width, height: 650});
+        for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const actions of [false, true]) {
+            for (const mode of ['small', 'large', 'nested', 'authored']) {
+                await page.evaluate(async ({direction, expand, actions, mode}) => {
+                    document.documentElement.dir = direction;
+                    notifier.removeAll();
+                    window.actions = [];
+                    const canvas = document.createElement('canvas');
+                    canvas.width = mode === 'small' ? 40 : 1024;
+                    canvas.height = mode === 'small' ? 20 : 256;
+                    canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+                    const dimensions = mode === 'authored' ? 'width="72" height="32" ' : '';
+                    const image = '<img alt="Sample" ' + dimensions + 'src="' + canvas.toDataURL() + '">';
+                    const notification = notifier.info({
+                        title: 'Photo', message: 'Photo ' + (mode === 'nested' ? '<span>' + image + '</span>' : image),
+                        allowHtml: true, expand, duration: 0,
+                        ...(actions ? {renderActions() {
+                            const group = document.createElement('div');
+                            group.className = 'notify__actions';
+                            const button = document.createElement('button');
+                            button.className = 'btn-outline';
+                            button.textContent = 'Okay';
+                            button.addEventListener('click', event => window.actions.push(event.isTrusted));
+                            group.appendChild(button);
+                            return group;
+                        }} : {}),
+                    });
+                    await notification.element.querySelector('img').decode();
+                }, {direction, expand, actions, mode});
+                const card = page.locator('.notify');
+                const receipt = await card.evaluate(element => {
+                    const bounds = element.getBoundingClientRect();
+                    const message = element.querySelector('.notify__message').getBoundingClientRect();
+                    const image = element.querySelector('img');
+                    const rect = image.getBoundingClientRect();
+                    const within = (inner, outer) => inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
+                    const center = button => {
+                        const rect = button.getBoundingClientRect();
+                        const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+                        return {x, y, contained: within(rect, bounds), hit: button.contains(document.elementFromPoint(x, y))};
+                    };
+                    const action = element.querySelector('.notify__actions button');
+                    return {
+                        intrinsic: [image.naturalWidth, image.naturalHeight], size: [rect.width, rect.height],
+                        contained: within(rect, bounds) && within(rect, message),
+                        overflow: element.scrollWidth - element.clientWidth,
+                        close: center(element.querySelector('.btn-close')), action: action ? center(action) : null,
+                    };
+                });
+                const label = JSON.stringify({width, direction, expand, actions, mode, receipt});
+                assert.deepEqual(receipt.intrinsic, mode === 'small' ? [40, 20] : [1024, 256], label);
+                assert.ok(receipt.contained && receipt.overflow <= 1, label);
+                assert.ok(receipt.close.contained && receipt.close.hit, label);
+                if (mode === 'small') assert.deepEqual(receipt.size, [40, 20], label);
+                else if (mode === 'authored') assert.deepEqual(receipt.size, [72, 32], label);
+                else {
+                    assert.ok(receipt.size[0] < 1024 && receipt.size[1] > 0, label);
+                    assert.ok(Math.abs(receipt.size[0] / receipt.size[1] - 4) < .07, label);
+                }
+                if (actions) {
+                    assert.ok(receipt.action?.contained && receipt.action.hit, label);
+                    await page.mouse.click(receipt.action.x, receipt.action.y);
+                    assert.deepEqual(await page.evaluate(() => window.actions), [true], label);
+                }
+                await page.mouse.click(receipt.close.x, receipt.close.y);
+                assert.equal(await page.evaluate(() => notifier.firstNotify), null, label);
+            }
+        }
+    });
+}
