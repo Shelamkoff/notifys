@@ -8,6 +8,7 @@ export declare class Notification implements INotification {
     private renderAttempt;
     private lifetimeTimer;
     private exitFallbackTimer;
+    private exitMotionCleanup;
     private appearFrame;
     private remainingMs;
     private deadline;
@@ -31,6 +32,7 @@ export declare class Notification implements INotification {
     private scheduleTimeout;
     private clearTimer;
     private applyAppearAnimation;
+    private observeExitMotion;
     private cancelScheduledWork;
     private configureAccessibility;
     private finalizeRemoval;

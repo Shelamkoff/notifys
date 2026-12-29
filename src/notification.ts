@@ -26,6 +26,7 @@ export class Notification implements INotification {
     private renderAttempt = 0;
     private lifetimeTimer: PendingTimer | undefined;
     private exitFallbackTimer: PendingTimer | undefined;
+    private exitMotionCleanup: (() => void) | undefined;
     private appearFrame: number | undefined;
     private remainingMs = 0;
     private deadline = 0;
@@ -125,8 +126,9 @@ export class Notification implements INotification {
 
             const delay = animationTime + ANIMATION_FALLBACK_BUFFER_MS;
             this.scheduleTimeout('exitFallbackTimer', delay, now() + delay, () => this.finalizeRemoval());
+            if (this.state === 'closing') this.observeExitMotion(element);
         } catch (error) {
-            // With no fallback timer a closing notification would stay mounted.
+            // A failed exit setup must not strand the closing notification.
             try {
                 this.finalizeRemoval();
             } finally {
@@ -361,17 +363,53 @@ export class Notification implements INotification {
         else cancelAnimationFrame(frame);
     }
 
+    private observeExitMotion(element: HTMLElement): void {
+        const matchMedia = window.matchMedia;
+        if (typeof matchMedia !== 'function') return;
+        const preference = matchMedia.call(window, '(prefers-reduced-motion: reduce)');
+        if (this.state !== 'closing' || this._element !== element ||
+            typeof preference.addEventListener !== 'function' || typeof preference.removeEventListener !== 'function') return;
+
+        const current = (): boolean =>
+            this.exitMotionCleanup === cleanup && this.state === 'closing' && this._element === element;
+        const onChange = (): void => {
+            if (!current() || !preference.matches || !current()) return;
+            // Reduced motion can cancel a partially completed exit and make
+            // the toast reappear. Only finish if the actual CSS no longer
+            // has an animation to wait for; custom animations retain fallback.
+            if (maximumAnimationTime(element) <= 0 && current() && preference.matches && current()) {
+                this.finalizeRemoval();
+            }
+        };
+        const cleanup = (): void => preference.removeEventListener('change', onChange);
+        this.exitMotionCleanup = cleanup;
+        try {
+            preference.addEventListener('change', onChange);
+        } finally {
+            // A reentrant host can finish the exit before registration returns.
+            if (this.exitMotionCleanup !== cleanup) cleanup();
+        }
+        // Cover a preference change between measuring and installing the listener.
+        onChange();
+    }
+
     private cancelScheduledWork(): void {
         // A failed host cancellation must not strand the other handles.
         const frame = this.appearFrame;
+        const exitMotion = this.exitMotionCleanup;
         this.appearFrame = undefined;
+        this.exitMotionCleanup = undefined;
         try {
             this.clearTimer('lifetimeTimer');
         } finally {
             try {
                 this.clearTimer('exitFallbackTimer');
             } finally {
-                if (frame !== undefined) cancelAnimationFrame(frame);
+                try {
+                    if (frame !== undefined) cancelAnimationFrame(frame);
+                } finally {
+                    exitMotion?.();
+                }
             }
         }
     }

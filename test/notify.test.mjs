@@ -1778,3 +1778,158 @@ for (const hook of ['destroy', 'unsetElement']) {
         }
     }
 }
+
+function mockExitMotion(t) {
+    const original = globalThis.matchMedia;
+    const hadMatchMedia = Object.prototype.hasOwnProperty.call(globalThis, 'matchMedia');
+    const listeners = new Set();
+    const query = {
+        matches: false,
+        addEventListener(type, listener) {
+            assert.equal(type, 'change');
+            listeners.add(listener);
+        },
+        removeEventListener(type, listener) {
+            assert.equal(type, 'change');
+            listeners.delete(listener);
+        },
+    };
+    globalThis.matchMedia = media => {
+        assert.equal(media, '(prefers-reduced-motion: reduce)');
+        return query;
+    };
+    t.after(() => {
+        if (hadMatchMedia) globalThis.matchMedia = original;
+        else delete globalThis.matchMedia;
+    });
+    return {query, listeners, change(matches) {
+        query.matches = matches;
+        for (const listener of [...listeners]) listener({matches});
+    }};
+}
+
+test('reduced motion finishes only a currently owned exit whose actual CSS animation is suppressed', t => {
+    computedAnimationDuration = '3s';
+    const motion = mockExitMotion(t);
+    const callbacks = [];
+    const cancelled = [];
+    t.mock.method(window, 'setTimeout', callback => { callbacks.push(callback); return callbacks.length; });
+    t.mock.method(window, 'clearTimeout', id => cancelled.push(id));
+    const notifier = new Notifier();
+    const closing = notifier.simple({message: 'First', duration: 0, disappearAnimation: 'fadeOut'});
+    const next = notifier.simple({message: 'Second', duration: 0});
+    const removals = [];
+    closing.onRemoved = () => removals.push([notifier.firstNotify, notifier.lastNotify]);
+    try {
+        assert.equal(motion.listeners.size, 0, 'visible notifications do not observe exit preference');
+        closing.unsetElement();
+        assert.equal(notifier.firstNotify, closing);
+        const stale = [...motion.listeners][0];
+
+        motion.change(true);
+        assert.equal(notifier.firstNotify, closing, 'custom CSS may still animate despite reduced motion');
+        motion.change(false);
+        computedAnimationName = 'none';
+        motion.change(false);
+        assert.equal(notifier.firstNotify, closing, 'unrelated CSS cancellation preserves the fallback');
+
+        motion.change(true);
+        assert.equal(notifier.firstNotify, next);
+        assert.equal(notifier.lastNotify, next);
+        assert.equal(closing.element, undefined);
+        assert.equal(next.element.parentElement.children.length, 1);
+        assert.deepEqual(removals, [[next, next]]);
+        assert.equal(motion.listeners.size, 0);
+        assert.ok(cancelled.includes(1));
+        stale({matches: true});
+        callbacks[0]();
+        assert.deepEqual(removals, [[next, next]], 'retired preference and fallback cannot remove twice');
+    } finally { notifier.destroy(); }
+});
+
+test('normal exit fallback and destroy both detach the owned motion listener', t => {
+    computedAnimationDuration = '2s';
+    const motion = mockExitMotion(t);
+    const timers = [];
+    t.mock.method(window, 'setTimeout', callback => { timers.push(callback); return timers.length; });
+    t.mock.method(window, 'clearTimeout', () => {});
+    for (const operation of ['fallback', 'destroy']) {
+        const notifier = new Notifier();
+        const item = notifier.simple({message: operation, duration: 0, disappearAnimation: 'fadeOut'});
+        let removed = 0;
+        item.onRemoved = () => removed++;
+        try {
+            item.unsetElement();
+            assert.equal(motion.listeners.size, 1);
+            const stale = [...motion.listeners][0];
+            const fallback = timers.at(-1);
+            if (operation === 'fallback') fallback();
+            else notifier.destroy();
+            assert.equal(item.element, undefined);
+            assert.equal(motion.listeners.size, 0);
+            assert.equal(removed, 1);
+            stale({matches: true}); fallback();
+            assert.equal(removed, 1);
+        } finally { notifier.destroy(); }
+    }
+});
+
+test('exit preference setup rolls back a late registration after destroy and a failed registration', t => {
+    computedAnimationDuration = '2s';
+    const motion = mockExitMotion(t);
+    t.mock.method(window, 'setTimeout', () => 1);
+    t.mock.method(window, 'clearTimeout', () => {});
+    const failure = new Error('motion listener installation failed');
+    for (const operation of ['destroy-before-registration', 'throw-after-registration']) {
+        const notifier = new Notifier();
+        const item = notifier.simple({message: operation, duration: 0, disappearAnimation: 'fadeOut'});
+        let removed = 0;
+        item.onRemoved = () => removed++;
+        motion.query.addEventListener = (type, listener) => {
+            assert.equal(type, 'change');
+            if (operation === 'destroy-before-registration') notifier.destroy();
+            motion.listeners.add(listener);
+            if (operation === 'throw-after-registration') throw failure;
+        };
+        try {
+            if (operation === 'throw-after-registration') assert.throws(() => item.unsetElement(), error => error === failure);
+            else item.unsetElement();
+            assert.equal(item.element, undefined);
+            assert.equal(notifier.firstNotify, null);
+            assert.equal(motion.listeners.size, 0);
+            assert.equal(removed, 1);
+        } finally { notifier.destroy(); }
+    }
+});
+
+test('a failed exit preference unsubscription still releases the notification and fallback', t => {
+    computedAnimationDuration = '2s';
+    const motion = mockExitMotion(t);
+    const cancelled = [];
+    let fallback;
+    t.mock.method(window, 'setTimeout', callback => { fallback = callback; return 42; });
+    t.mock.method(window, 'clearTimeout', id => cancelled.push(id));
+    const notifier = new Notifier();
+    const item = notifier.simple({message: 'Exit cleanup', duration: 0, disappearAnimation: 'fadeOut'});
+    const failure = new Error('motion listener removal failed');
+    let removed = 0;
+    item.onRemoved = () => removed++;
+    motion.query.removeEventListener = (type, listener) => {
+        assert.equal(type, 'change');
+        motion.listeners.delete(listener);
+        throw failure;
+    };
+    try {
+        item.unsetElement();
+        const stale = [...motion.listeners][0];
+        assert.throws(() => notifier.destroy(), error => error === failure);
+        assert.equal(item.element, undefined);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(document.body.children.length, 0);
+        assert.equal(motion.listeners.size, 0);
+        assert.deepEqual(cancelled, [42]);
+        assert.equal(removed, 1);
+        stale({matches: true}); fallback();
+        assert.equal(removed, 1);
+    } finally { notifier.destroy(); }
+});
