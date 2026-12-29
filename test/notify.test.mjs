@@ -449,6 +449,109 @@ test('a custom notification can belong to only one notifier while mounted', () =
     }
 });
 
+test('a structural notification closed by its render is not queued or mounted', () => {
+    const notifier = new Notifier();
+    let element;
+    let handler;
+    let closeDuringRender = true;
+    const item = {
+        options: {message: 'Already resolved'},
+        get element() { return element; },
+        set onRemoved(value) { handler = value; },
+        render() {
+            const node = element = document.createElement('div');
+            if (closeDuringRender) this.unsetElement();
+            return node;
+        },
+        unsetElement() {
+            element?.remove();
+            element = undefined;
+            handler?.(this);
+        },
+    };
+
+    try {
+        assert.equal(notifier.notify(item), item);
+        assert.equal(item.element, undefined);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(notifier.lastNotify, null);
+        assert.equal(document.body.children[0].children.length, 0);
+        // A structural implementation may be reused after its retired render.
+        closeDuringRender = false;
+        notifier.notify(item);
+        assert.equal(notifier.firstNotify, item);
+        assert.equal(document.body.children[0].children[0], item.element);
+        notifier.remove(item);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(document.body.children[0].children.length, 0);
+    } finally { notifier.destroy(); }
+});
+
+test('a structural element accessor failure rolls back the rendered mount', () => {
+    const notifier = new Notifier();
+    const failure = new Error('element access failed');
+    let element;
+    let handler;
+    let fail = true;
+    let removals = 0;
+    const item = {
+        options: {message: 'retry'},
+        get element() { if (fail) throw failure; return element; },
+        set onRemoved(value) { handler = value; },
+        render() { return element = document.createElement('div'); },
+        unsetElement() {
+            element?.remove();
+            element = undefined;
+            removals++;
+            handler?.(this);
+        },
+    };
+    try {
+        assert.throws(() => notifier.notify(item), error => error === failure);
+        assert.equal(notifier.firstNotify, null);
+        assert.equal(removals, 1);
+        assert.equal(document.body.children[0].children.length, 0);
+        fail = false;
+        notifier.notify(item);
+        assert.equal(notifier.firstNotify, item);
+        assert.equal(document.body.children[0].children[0], item.element);
+    } finally { notifier.destroy(); }
+});
+
+test('destroying a notifier from a structural element accessor cannot mount its retired render', () => {
+    const owner = new Notifier();
+    const destination = new Notifier();
+    let element;
+    let handler;
+    let destroyOnRead = true;
+    const item = {
+        options: {message: 'moving'},
+        get element() {
+            if (destroyOnRead) {
+                destroyOnRead = false;
+                owner.destroy();
+            }
+            return element;
+        },
+        set onRemoved(value) { handler = value; },
+        render() { return element = document.createElement('div'); },
+        unsetElement() {
+            element?.remove();
+            element = undefined;
+            handler?.(this);
+        },
+    };
+    try {
+        owner.notify(item);
+        assert.equal(owner.firstNotify, null);
+        assert.equal(item.element, undefined);
+        assert.equal(document.body.children.length, 1);
+        destination.notify(item);
+        assert.equal(destination.firstNotify, item);
+        assert.equal(document.body.children[0].children[0], item.element);
+    } finally { owner.destroy(); destination.destroy(); }
+});
+
 test('a removal observer can run without replacing the notifier cleanup', () => {
     const notifier = new Notifier();
     const notification = notifier.simple({message: 'Observe this', duration: 0});

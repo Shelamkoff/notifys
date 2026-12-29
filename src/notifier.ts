@@ -121,18 +121,24 @@ export class Notifier {
             mounts.delete(notification);
             throw error;
         }
-        if (this.destroyed) {
-            mounts.delete(notification);
-            this.destroyNotification(notification);
-            return notification;
-        }
-        if (notification instanceof Notification && notification.element === undefined) {
-            mounts.delete(notification);
-            return notification;
-        }
-
-        this.queue.push(notification);
         try {
+            // An implementation can synchronously retire its render before
+            // the notifier mounts it. Honor the public element getter for
+            // structural notifications too. Older JS adapters without the
+            // getter provide no retirement signal and remain supported.
+            const retired = !this.destroyed && 'element' in notification && notification.element === undefined;
+            // Reading an application getter can itself destroy the notifier.
+            if (this.destroyed) {
+                mounts.delete(notification);
+                this.destroyNotification(notification);
+                return notification;
+            }
+            if (retired) {
+                mounts.delete(notification);
+                return notification;
+            }
+
+            this.queue.push(notification);
             setNotifierRemovalHandler(notification, detach);
             if (mounts.get(notification) === mount) insertNotification(notification, mount, element);
         } catch (error) {
