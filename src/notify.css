@@ -115,7 +115,8 @@
     color: var(--notify-color);
 }
 
-.notify__message {
+.notify__message,
+.notify__title {
     overflow-wrap: anywhere;
 }
 

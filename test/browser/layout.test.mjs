@@ -186,3 +186,39 @@ test('mixed-width notifications retain the selected horizontal position as the s
         assert.ok(card.left >= 0 && card.right <= 320);
     }
 });
+
+test('expanded notification titles keep the close control reachable at narrow widths', {timeout: 30000}, async t => {
+    const page = await mount(t, {width: 320, position: 'top-center', expand: true, count: 0});
+    // A long word in a localized title must wrap rather than push the built-in close control offscreen.
+    const titles = ['Unsaved changes', 'Rechnungsabschlussbestätigungserinnerungsübersicht'];
+    for (const width of [320, 375]) {
+        await page.setViewportSize({width, height: 260});
+        for (const direction of ['ltr', 'rtl']) {
+            await page.evaluate(dir => { document.documentElement.dir = dir; }, direction);
+            for (const title of titles) {
+                await page.evaluate(title => {
+                    notifier.removeAll();
+                    notifier.warning({title, message: 'Please review.', expand: true, duration: 0});
+                }, title);
+                const card = page.locator('.notify');
+                const titleElement = card.locator('.notify__title');
+                assert.equal(await titleElement.textContent(), title);
+                assert.equal(await card.locator('.notify__message').textContent(), 'Please review.');
+                assert.equal(await card.locator('.notify__header .notify__icon__wrapper svg').isVisible(), true);
+                const lines = await titleElement.evaluate(element => {
+                    const range = document.createRange();
+                    range.selectNodeContents(element);
+                    const bounds = element.closest('.notify').getBoundingClientRect();
+                    const rects = [...range.getClientRects()];
+                    return {count: rects.length, contained: rects.every(rect => rect.left >= bounds.left - .5
+                        && rect.right <= bounds.right + .5 && rect.top >= bounds.top - .5 && rect.bottom <= bounds.bottom + .5)};
+                });
+                assert.equal(lines.contained, true, 'the entire title must be visible within the notification');
+                assert.ok(title === titles[0] ? lines.count === 1 : lines.count > 1, JSON.stringify(lines));
+                await assertReachable(card, 0);
+                await card.getByRole('button', {name: 'Close notification'}).click();
+                assert.equal(await page.evaluate(() => notifier.firstNotify), null);
+            }
+        }
+    }
+});
