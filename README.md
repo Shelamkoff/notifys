@@ -16,7 +16,7 @@ const notifier = new Notifier('top-center');
 notifier.error('Whoops. An error occurred.');
 ```
 
-Supported positions are `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, and `bottom-right`.
+Supported positions are `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, and `bottom-right`. Position names use physical edges in both LTR and RTL documents; spacing and controls within each notification follow the inline direction.
 
 You can also use the exported constants:
 

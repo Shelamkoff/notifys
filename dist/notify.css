@@ -122,7 +122,7 @@
 
 .notify__icon__wrapper {
     flex: 0 0 auto;
-    margin-right: .5rem;
+    margin-inline-end: .5rem;
 }
 
 .notify__icon__wrapper svg {
@@ -139,7 +139,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    margin-left: auto;
+    margin-inline-start: auto;
 }
 
 /* Reserve the icon and close control's intrinsic space before sharing the
@@ -177,7 +177,7 @@
 }
 
 .notify__actions button.btn-outline {
-    margin-right: .5rem;
+    margin-inline-end: .5rem;
     padding: .5rem;
     border: 1px solid #a1a1a1;
     border-radius: 6px;
@@ -213,7 +213,7 @@
 
 .notify button.btn-close {
     flex: 0 0 auto;
-    margin-left: auto;
+    margin-inline-start: auto;
     padding: .25rem;
     border-radius: 50%;
 }
@@ -399,7 +399,7 @@
 .notify__expanded .notify__body {
     --notify-expanded-body-padding-left: 28px;
     display: block;
-    padding-left: var(--notify-expanded-body-padding-left);
+    padding-inline-start: var(--notify-expanded-body-padding-left);
 }
 
 .notify__expanded .notify__message {

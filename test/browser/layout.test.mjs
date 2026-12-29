@@ -354,3 +354,73 @@ test('simple standard action groups also retain the close control without an ico
         assert.equal(await page.evaluate(() => notifier.firstNotify), null);
     }
 });
+
+test('notification content keeps inline spacing and close alignment in both document directions', {timeout: 30000}, async t => {
+    const page = await mount(t, {width: 320, position: 'top-center', expand: false, count: 0});
+    const sample = card => card.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        const rtl = style.direction === 'rtl';
+        const icon = element.querySelector('.notify__icon__wrapper').getBoundingClientRect();
+        const message = element.querySelector('.notify__message').getBoundingClientRect();
+        const title = element.querySelector('.notify__title')?.getBoundingClientRect();
+        const text = title ?? message;
+        const close = element.querySelector('.btn-close').getBoundingClientRect();
+        const actions = [...element.querySelectorAll('.notify__actions button')].map(button => button.getBoundingClientRect());
+        return {
+            rtl, gap: rtl ? icon.left - text.right : text.left - icon.right,
+            bodyOffset: title ? (rtl ? title.right - message.right : message.left - title.left) : 0,
+            closeInset: rtl ? close.left - box.left : box.right - close.right,
+            expectedCloseInset: rtl ? parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)
+                : parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth),
+            actionGap: actions.length === 2 && Math.abs(actions[0].top - actions[1].top) < 1
+                ? (rtl ? actions[0].left - actions[1].right : actions[1].left - actions[0].right) : null,
+        };
+    });
+    for (const width of [320, 375, 500, 800]) {
+        await page.setViewportSize({width, height: 380});
+        for (const direction of ['ltr', 'rtl']) {
+            for (const expand of [false, true]) for (const actions of [false, true]) {
+                const labels = direction === 'rtl' ? ['إعادة', 'عرض'] : ['Retry', 'View'];
+                await page.evaluate(({direction, expand, actions, labels}) => {
+                    document.documentElement.dir = direction;
+                    notifier.removeAll();
+                    window.actions = [];
+                    notifier.info({
+                        title: direction === 'rtl' ? 'عنوان الإشعار' : 'Notification title',
+                        message: direction === 'rtl' ? 'تم حفظ التغييرات بنجاح' : 'Changes saved successfully',
+                        duration: 0, expand,
+                        ...(actions ? {renderActions() {
+                            const group = document.createElement('div');
+                            group.className = 'notify__actions';
+                            for (const label of labels) {
+                                const button = document.createElement('button');
+                                button.type = 'button';
+                                button.className = 'btn-outline';
+                                button.textContent = label;
+                                button.addEventListener('click', event => window.actions.push({label, trusted: event.isTrusted}));
+                                group.appendChild(button);
+                            }
+                            return group;
+                        }} : {}),
+                    });
+                }, {direction, expand, actions, labels});
+                const card = page.locator('.notify');
+                const geometry = await sample(card);
+                const details = JSON.stringify({width, direction, expand, actions, geometry});
+                assert.equal(geometry.rtl, direction === 'rtl');
+                assert.ok(Math.abs(geometry.gap - 8) < .5, `icon-to-text inline gap: ${details}`);
+                assert.ok(Math.abs(geometry.bodyOffset) < .5, `expanded title and body inline alignment: ${details}`);
+                assert.ok(Math.abs(geometry.closeInset - geometry.expectedCloseInset) < .5, `close control at inline end: ${details}`);
+                if (geometry.actionGap !== null) assert.ok(Math.abs(geometry.actionGap - 8) < .5, `action inline gap: ${details}`);
+                await assertReachable(card, actions ? labels.length : 0);
+                if (actions) {
+                    for (const label of labels) await card.getByRole('button', {name: label, exact: true}).click();
+                    assert.deepEqual(await page.evaluate(() => window.actions), labels.map(label => ({label, trusted: true})));
+                }
+                await card.getByRole('button', {name: 'Close notification'}).click();
+                assert.equal(await page.evaluate(() => notifier.firstNotify), null);
+            }
+        }
+    }
+});
