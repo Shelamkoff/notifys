@@ -241,3 +241,234 @@ test('native stopped descendant focus events still pause and resume each notifie
     }
     assert.deepEqual(errors, []);
 });
+
+test('the first rendered progress frame and pre-frame pauses follow the lifetime clock', {timeout: 30000}, async t => {
+    const page = await browser.newPage({viewport: {width: 800, height: 600}});
+    t.after(() => page.close());
+    await page.route(`${base}**`, async route => {
+        const name = new URL(route.request().url()).pathname.slice(1);
+        if (!name) {
+            await route.fulfill({contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="/notify.css">'});
+            return;
+        }
+        assert.match(name, /^[\w.-]+\.(js|css)$/);
+        await route.fulfill({
+            contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+            body: await readFile(new URL(`../../dist/${name}`, import.meta.url)),
+        });
+    });
+    await page.goto(base);
+    const results = await page.evaluate(async () => {
+        const {Notifier} = await import('/index.js');
+        const duration = 1800;
+        const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const work = ms => {
+            const started = performance.now();
+            while (performance.now() - started < ms) { /* ordinary synchronous application work */ }
+        };
+        const results = [];
+        customElements.define('focus-at-mount', class extends HTMLElement {
+            connectedCallback() { this.focusAtMount(); }
+        });
+        for (const scenario of ['normal', 'busy-before', 'busy-after', 'in-frame', 'in-frame-busy', 'pause-before-frame', 'resume-before-frame', 'pause-on-connect']) {
+            const owner = new Notifier('top-right');
+            let item, started, pausedAt, pausedDuration = 0;
+            let removedAt;
+            let finish;
+            const removed = new Promise(resolve => { finish = resolve; });
+            const create = () => {
+                started = performance.now();
+                item = owner.simple({message: scenario, duration, pauseOnHover: false,
+                    renderActions: scenario === 'pause-on-connect' ? () => {
+                        const action = document.createElement('focus-at-mount');
+                        const button = action.appendChild(document.createElement('button'));
+                        button.textContent = 'Action';
+                        action.focusAtMount = () => { work(500); button.focus(); pausedAt = performance.now(); };
+                        return action;
+                    } : undefined,
+                });
+                item.onRemoved = () => { removedAt = performance.now(); finish(); };
+                if (scenario === 'in-frame-busy') work(500);
+            };
+            try {
+                if (scenario === 'busy-before') work(500);
+                if (scenario.startsWith('in-frame')) await new Promise(resolve => requestAnimationFrame(() => { create(); resolve(); }));
+                else create();
+                if (scenario === 'busy-after') work(500);
+                if (scenario === 'pause-before-frame' || scenario === 'resume-before-frame') {
+                    work(500);
+                    item.element.querySelector('button').focus();
+                    pausedAt = performance.now();
+                    if (scenario === 'resume-before-frame') {
+                        work(200);
+                        item.element.querySelector('button').blur();
+                        pausedDuration = performance.now() - pausedAt;
+                        pausedAt = undefined;
+                    }
+                }
+                await nextFrame();
+                await nextFrame();
+                const read = () => {
+                    const bar = item.element.querySelector('.notify__progress');
+                    const style = getComputedStyle(bar);
+                    return {scale: new DOMMatrix(style.transform).a, playState: style.animationPlayState,
+                        expected: 1 - ((pausedAt ?? performance.now()) - started - pausedDuration) / duration};
+                };
+                const first = read();
+                await nextFrame();
+                const second = read();
+                const result = {scenario, first, second};
+                if (scenario === 'busy-after' || scenario === 'pause-before-frame') {
+                    if (pausedAt !== undefined) {
+                        await new Promise(resolve => setTimeout(resolve, Math.max(0, duration + 100 - (performance.now() - started))));
+                        result.held = Boolean(item.element);
+                        if (item.element) {
+                            result.heldScale = read().scale;
+                            item.element.querySelector('button').blur();
+                            pausedDuration = performance.now() - pausedAt;
+                        }
+                    }
+                    let timeout;
+                    await Promise.race([removed, new Promise(resolve => { timeout = setTimeout(resolve, duration + 600); })]);
+                    clearTimeout(timeout);
+                    result.removedElapsed = removedAt === undefined ? null : removedAt - started - pausedDuration;
+                }
+                results.push(result);
+            } finally { owner.destroy(); }
+        }
+        return results;
+    });
+    for (const {scenario, first, second, held, heldScale, removedElapsed} of results) {
+        const paused = scenario === 'pause-before-frame' || scenario === 'pause-on-connect';
+        assert.equal(first.playState, paused ? 'paused' : 'running', scenario);
+        for (const sample of [first, second]) {
+            assert.ok(Math.abs(sample.scale - sample.expected) < .09,
+                `${scenario}: progress ${sample.scale} should reflect remaining lifetime ${sample.expected}`);
+        }
+        if (paused) assert.equal(first.scale, second.scale, scenario);
+        if (scenario === 'pause-before-frame') {
+            assert.equal(held, true);
+            assert.ok(Math.abs(heldScale - first.scale) < .005, 'focus retains the actual remaining progress');
+        }
+        if (removedElapsed !== undefined) {
+            assert.ok(removedElapsed >= 1750 && removedElapsed < 2400, `${scenario}: elapsed ${removedElapsed}ms`);
+        }
+    }
+});
+
+test('initial progress alignment is optional and cannot retire newer mounts or override host animations', {timeout: 30000}, async t => {
+    const page = await browser.newPage({viewport: {width: 800, height: 600}, reducedMotion: 'reduce'});
+    t.after(() => page.close());
+    await page.route(`${base}**`, async route => {
+        const name = new URL(route.request().url()).pathname.slice(1);
+        if (!name) {
+            await route.fulfill({contentType: 'text/html', body: `<!doctype html><link rel="stylesheet" href="/notify.css"><style>
+                .host-duration .notify__progress { animation-duration: 6s; }
+                .host-easing .notify__progress { animation-timing-function: ease-in; }
+                .host-name .notify__progress { animation-name: host-progress; }
+                @keyframes host-progress { to { opacity: .5 } }
+            </style>`});
+            return;
+        }
+        assert.match(name, /^[\w.-]+\.(js|css)$/);
+        await route.fulfill({
+            contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+            body: await readFile(new URL(`../../dist/${name}`, import.meta.url)),
+        });
+    });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(base);
+    await page.evaluate(async () => {
+        const {Notifier} = await import('/index.js');
+        const owner = new Notifier('top-right');
+        const started = performance.now();
+        const item = owner.simple({message: 'Initially reduced', duration: 3000, pauseOnHover: false});
+        while (performance.now() - started < 650) { /* render is initially delayed */ }
+        window.progressCase = {owner, item, started};
+    });
+    await page.waitForFunction(() => getComputedStyle(window.progressCase.item.element.querySelector('.notify__progress')).visibility === 'hidden');
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    await page.waitForFunction(() => getComputedStyle(window.progressCase.item.element.querySelector('.notify__progress')).visibility === 'visible');
+    const revealed = await page.evaluate(() => {
+        const {owner, item, started} = window.progressCase;
+        const scale = new DOMMatrix(getComputedStyle(item.element.querySelector('.notify__progress')).transform).a;
+        const expected = 1 - (performance.now() - started) / 3000;
+        owner.destroy();
+        return {scale, expected};
+    });
+    assert.ok(Math.abs(revealed.scale - revealed.expected) < .09, JSON.stringify(revealed));
+    const results = await page.evaluate(async () => {
+        const {Notifier} = await import('/index.js');
+        const results = [];
+        customElements.define('progress-mount-action', class extends HTMLElement {
+            connectedCallback() { this.onMount(this.closest('.notify').querySelector('.notify__progress')); }
+        });
+        for (const scenario of ['host-duration', 'host-easing', 'host-name', 'missing-api', 'throwing-api', 'reentrant-destroy']) {
+            const owner = new Notifier('top-right');
+            const successor = new Notifier('bottom-left');
+            let retiredAnimation, replacement, readCount = 0;
+            const item = owner.simple({message: scenario, duration: 1200, pauseOnHover: false, classes: scenario,
+                renderActions() {
+                    const action = document.createElement('progress-mount-action');
+                    action.onMount = bar => {
+                        if (scenario === 'missing-api') bar.getAnimations = undefined;
+                        if (scenario === 'throwing-api') Object.defineProperty(bar, 'getAnimations', {get() { throw Error('unavailable animation API'); }});
+                        if (scenario === 'reentrant-destroy') {
+                            const read = bar.getAnimations.bind(bar);
+                            bar.getAnimations = () => {
+                                readCount++;
+                                const animations = read();
+                                retiredAnimation = animations[0];
+                                owner.destroy();
+                                replacement = successor.simple({message: 'New owner', duration: 0});
+                                return animations;
+                            };
+                        }
+                    };
+                    return action;
+                },
+            });
+            const bar = item.element?.querySelector('.notify__progress');
+            const result = {scenario, active: owner.firstNotify === item, connected: Boolean(item.element?.isConnected), readCount};
+            if (scenario.startsWith('host-')) {
+                const animation = bar.getAnimations()[0];
+                result.name = animation.animationName;
+                result.duration = animation.effect.getTiming().duration;
+                result.easing = animation.effect.getKeyframes()[0].easing;
+                result.pending = animation.pending;
+                result.startTime = animation.startTime;
+            } else if (scenario === 'reentrant-destroy') {
+                result.retired = retiredAnimation?.playState === 'idle' && retiredAnimation.startTime === null;
+                result.replacement = successor.firstNotify === replacement && replacement?.element?.isConnected;
+            } else {
+                const start = performance.now();
+                await new Promise(resolve => { item.onRemoved = resolve; });
+                result.removed = owner.firstNotify === null && item.element === undefined;
+                result.elapsed = performance.now() - start;
+            }
+            results.push(result);
+            owner.destroy();
+            successor.destroy();
+        }
+        return results;
+    });
+    assert.deepEqual(errors, []);
+    for (const result of results) {
+        if (result.scenario.startsWith('host-')) {
+            assert.equal(result.active && result.connected, true, JSON.stringify(result));
+            assert.equal(result.name, result.scenario === 'host-name' ? 'host-progress' : 'notify-progress');
+            assert.equal(result.duration, result.scenario === 'host-duration' ? 6000 : 1200);
+            assert.equal(result.easing, result.scenario === 'host-easing' ? 'ease-in' : 'linear');
+            assert.equal(result.pending, true, JSON.stringify(result));
+            assert.equal(result.startTime, null, JSON.stringify(result));
+        } else if (result.scenario === 'reentrant-destroy') {
+            assert.deepEqual([result.active, result.connected, result.readCount, result.retired, result.replacement],
+                [false, false, 1, true, true], JSON.stringify(result));
+        } else {
+            assert.equal(result.active && result.connected && result.removed, true, JSON.stringify(result));
+            assert.ok(result.elapsed >= 1150 && result.elapsed < 1800, JSON.stringify(result));
+        }
+    }
+    assert.equal(await page.locator('.notify__container').count(), 0);
+});

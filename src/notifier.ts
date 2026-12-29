@@ -1,6 +1,6 @@
 import {NotificationClass, NotificationTypesIcon} from './icons.js';
 import {ExpandedNotification} from './expanded-notification.js';
-import {Notification, setNotifierRemovalHandler} from './notification.js';
+import {Notification, setNotifierRemovalHandler, synchronizeMountedProgress} from './notification.js';
 import {Position, type INotification, type NotificationOptions, type Position as PositionValue} from './types.js';
 import {assertPosition, copyOptions, mergeClasses, withDefaultIcon} from './utils.js';
 
@@ -157,7 +157,10 @@ export class Notifier {
 
             this.queue.push(notification);
             setNotifierRemovalHandler(notification, detach);
-            if (mounts.get(notification) === mount) insertNotification(notification, mount, element);
+            if (mounts.get(notification) === mount) {
+                insertNotification(notification, mount, element);
+                if (mounts.get(notification) === mount) synchronizeMountedProgress(notification);
+            }
         } catch (error) {
             try {
                 // render() may already have armed timers and animation frames.

@@ -1,6 +1,6 @@
 import { NotificationClass, NotificationTypesIcon } from './icons.js';
 import { ExpandedNotification } from './expanded-notification.js';
-import { Notification, setNotifierRemovalHandler } from './notification.js';
+import { Notification, setNotifierRemovalHandler, synchronizeMountedProgress } from './notification.js';
 import { Position } from './types.js';
 import { assertPosition, copyOptions, mergeClasses, withDefaultIcon } from './utils.js';
 const mounts = new WeakMap();
@@ -149,8 +149,11 @@ export class Notifier {
             }
             this.queue.push(notification);
             setNotifierRemovalHandler(notification, detach);
-            if (mounts.get(notification) === mount)
+            if (mounts.get(notification) === mount) {
                 insertNotification(notification, mount, element);
+                if (mounts.get(notification) === mount)
+                    synchronizeMountedProgress(notification);
+            }
         }
         catch (error) {
             try {

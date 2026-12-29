@@ -7,6 +7,14 @@ type PendingTimer = {handle?: number};
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const notifierRemovalHandlers = new WeakMap<Notification, OnRemovedHandler>();
+const mountedProgressHandlers = new WeakMap<INotification, () => void>();
+
+// A CSS animation does not exist until the rendered node is connected.
+export function synchronizeMountedProgress(notification: INotification): void {
+    const synchronize = mountedProgressHandlers.get(notification);
+    mountedProgressHandlers.delete(notification);
+    synchronize?.();
+}
 
 export function setNotifierRemovalHandler(notification: INotification, handler: OnRemovedHandler | undefined): void {
     if (notification instanceof Notification) {
@@ -229,6 +237,46 @@ export class Notification implements INotification {
         const attempt = this.renderAttempt;
         let hovered = false;
         let focused = false;
+        let progressAnimation: CSSAnimation | undefined;
+        const synchronizeProgress = (): void => {
+            if (!progressBar || !progressBar.isConnected) return;
+            const timer = this.lifetimeTimer;
+            const deadline = this.deadline;
+            const remaining = this.remainingMs;
+            const current = (): boolean => this.state === 'visible' && this.renderAttempt === attempt && this._element === element &&
+                this.lifetimeTimer === timer && this.deadline === deadline && this.remainingMs === remaining && progressBar.isConnected;
+            if (!current()) return;
+            // Keep the existing CSS-only behavior when the native animation API
+            // is unavailable, or the host has supplied another animation/timing.
+            // In the default timeline, startTime and performance.now() share
+            // the document's time origin, unlike the last sampled frame time.
+            try {
+                const realm = progressBar.ownerDocument.defaultView;
+                if (!realm || realm.performance !== globalThis.performance ||
+                    typeof realm.CSSAnimation !== 'function' || typeof realm.KeyframeEffect !== 'function' ||
+                    typeof progressBar.getAnimations !== 'function') return;
+                const animations = progressBar.getAnimations().filter((animation): animation is CSSAnimation =>
+                    animation instanceof realm.CSSAnimation && animation.animationName === 'notify-progress');
+                const animation = animations[0];
+                if (animations.length !== 1 || !animation || (progressAnimation && progressAnimation !== animation) ||
+                    animation.timeline !== progressBar.ownerDocument.timeline || animation.playbackRate !== 1 ||
+                    !(animation.effect instanceof realm.KeyframeEffect) || animation.effect.target !== progressBar ||
+                    animation.playState !== (timer ? 'running' : 'paused')) return;
+                const timing = animation.effect.getTiming();
+                if (timing.duration !== this._options.duration || timing.delay !== 0 || timing.endDelay !== 0 ||
+                    timing.iterations !== 1 || timing.iterationStart !== 0 || timing.direction !== 'normal' ||
+                    timing.easing !== 'linear' || timing.fill !== 'forwards') return;
+                const frames = animation.effect.getKeyframes();
+                if (frames.length !== 2 || frames[0]?.computedOffset !== 0 || frames[1]?.computedOffset !== 1 ||
+                    frames.some(frame => frame.easing !== 'linear') || !current()) return;
+                progressAnimation = animation;
+                if (timer) animation.startTime = deadline - this._options.duration;
+                else animation.currentTime = this._options.duration - remaining;
+            } catch {
+                // Optional visual synchronization must not change dismissal.
+            }
+        };
+        if (progressBar) mountedProgressHandlers.set(this, synchronizeProgress);
         const updatePause = (): void => {
             if (this.state !== 'visible' || this.renderAttempt !== attempt) return;
             if (hovered || focused) {
@@ -236,6 +284,7 @@ export class Notification implements INotification {
                 if (this.lifetimeTimer === undefined) return;
                 this.remainingMs = Math.max(0, this.deadline - now());
                 this.clearTimer('lifetimeTimer');
+                synchronizeProgress();
                 return;
             }
             if (this.lifetimeTimer !== undefined) return;
@@ -257,6 +306,7 @@ export class Notification implements INotification {
             // notification. Only a still-owned timer may resume progress.
             if (progressBar && this.state === 'visible' && this.renderAttempt === attempt && this.lifetimeTimer !== undefined) {
                 progressBar.style.animationPlayState = 'running';
+                synchronizeProgress();
             }
         };
 
@@ -396,6 +446,7 @@ export class Notification implements INotification {
     }
 
     private cancelScheduledWork(): void {
+        mountedProgressHandlers.delete(this);
         // A failed host cancellation must not strand the other handles.
         const frame = this.appearFrame;
         const exitMotion = this.exitMotionCleanup;

@@ -1,4 +1,5 @@
 import type { INotification, NormalizedNotificationOptions, NotificationOptions, OnRemovedHandler } from './types.js';
+export declare function synchronizeMountedProgress(notification: INotification): void;
 export declare function setNotifierRemovalHandler(notification: INotification, handler: OnRemovedHandler | undefined): void;
 export declare class Notification implements INotification {
     protected readonly _options: Readonly<NormalizedNotificationOptions>;
