@@ -45,6 +45,32 @@
     transform: translateX(-50%);
 }
 
+.notify__container.top-left,
+.notify__container.bottom-left {
+    align-items: flex-start;
+}
+
+.notify__container.top-center,
+.notify__container.bottom-center {
+    align-items: center;
+}
+
+.notify__container.top-right,
+.notify__container.bottom-right {
+    align-items: flex-end;
+}
+
+/* Position names refer to physical edges, including in RTL documents. */
+.notify__container.top-left:dir(rtl),
+.notify__container.bottom-left:dir(rtl) {
+    align-items: flex-end;
+}
+
+.notify__container.top-right:dir(rtl),
+.notify__container.bottom-right:dir(rtl) {
+    align-items: flex-start;
+}
+
 .notify {
     --notify-bg-color: #191919;
     --notify-color: #a1a1a1;

@@ -128,3 +128,61 @@ test('a short viewport can scroll stacked notifications and reach their close co
     assert.equal(await page.evaluate(() => notifier.firstNotify), null);
 });
 
+
+test('mixed-width notifications retain the selected horizontal position as the stack changes', {timeout: 20000}, async t => {
+    const page = await mount(t, {width: 1100, position: 'top-center', expand: false, count: 1});
+    await page.evaluate(() => {
+        window.narrow = notifier.firstNotify;
+        window.narrowElement = narrow.element;
+    });
+    const check = () => page.evaluate(() => {
+        const card = narrow.element.getBoundingClientRect();
+        const container = narrow.element.parentElement.getBoundingClientRect();
+        const style = getComputedStyle(narrow.element.parentElement);
+        const position = [...narrow.element.parentElement.classList].find(name => /^(top|bottom)-/.test(name));
+        const right = container.right - parseFloat(style.paddingRight);
+        const left = container.left + parseFloat(style.paddingLeft);
+        const expected = position.endsWith('-center') ? (left + right) / 2 : position.endsWith('-right') ? right : left;
+        const actual = position.endsWith('-center') ? (card.left + card.right) / 2 : position.endsWith('-right') ? card.right : card.left;
+        return {position, expected, actual, card: {left: card.left, right: card.right, width: card.width},
+            same: narrow.element === narrowElement, count: narrow.element.parentElement.children.length};
+    });
+    const assertAligned = async (count) => {
+        const sample = await check();
+        assert.equal(sample.same, true, 'the narrow notification must be retained');
+        assert.equal(sample.count, count);
+        assert.ok(Math.abs(sample.actual - sample.expected) < 1, JSON.stringify(sample));
+        return sample.card;
+    };
+    for (const direction of ['ltr', 'rtl']) {
+        await page.evaluate(dir => { document.documentElement.dir = dir; }, direction);
+        for (const position of ['top-left', 'top-center', 'top-right', 'bottom-left', 'bottom-center', 'bottom-right']) {
+            await page.evaluate(pos => notifier.setPosition(pos), position);
+            const before = await assertAligned(1);
+            await page.evaluate(() => {
+                window.wide = notifier.info({
+                    title: 'Details',
+                    message: 'A wide notification with a detailed explanation that should wrap over a substantially wider line, while keeping the selected edge or center.',
+                    duration: 0,
+                    expand: true,
+                });
+            });
+            assert.ok(await page.evaluate(() => wide.element.getBoundingClientRect().width > narrow.element.getBoundingClientRect().width + 20));
+            const stacked = await assertAligned(2);
+            assert.ok(Math.abs(stacked.left - before.left) < 1 && Math.abs(stacked.right - before.right) < 1,
+                'adding a wider card must not shift a retained card away from its selected position');
+            await page.evaluate(() => notifier.removeLast());
+            const after = await assertAligned(1);
+            assert.ok(Math.abs(after.left - before.left) < 1 && Math.abs(after.right - before.right) < 1,
+                'removing the wider card must preserve the retained card position');
+        }
+    }
+
+    await page.setViewportSize({width: 320, height: 260});
+    await page.evaluate(() => notifier.info({title: 'Details', message: 'Wide on a narrow screen', duration: 0, expand: true}));
+    for (const position of ['top-center', 'top-right', 'bottom-left']) {
+        await page.evaluate(pos => notifier.setPosition(pos), position);
+        const card = await assertAligned(2);
+        assert.ok(card.left >= 0 && card.right <= 320);
+    }
+});
