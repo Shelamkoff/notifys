@@ -258,7 +258,9 @@ export class Notification implements INotification {
             updatePause();
         });
         element.addEventListener('focusout', event => {
-            if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return;
+            const target = event.relatedTarget;
+            // Adopted controls keep their original realm's Node prototype.
+            if (target && 'nodeType' in target && element.contains(target as Node)) return;
             focused = false;
             updatePause();
         });

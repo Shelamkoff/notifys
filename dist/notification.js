@@ -246,7 +246,9 @@ export class Notification {
             updatePause();
         });
         element.addEventListener('focusout', event => {
-            if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget))
+            const target = event.relatedTarget;
+            // Adopted controls keep their original realm's Node prototype.
+            if (target && 'nodeType' in target && element.contains(target))
                 return;
             focused = false;
             updatePause();

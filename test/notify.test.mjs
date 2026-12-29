@@ -49,6 +49,7 @@ class FakeStyle {
 class FakeElement {
     constructor(tagName) {
         this.tagName = tagName.toUpperCase();
+        this.nodeType = 1;
         this.classList = new FakeClassList();
         this.style = new FakeStyle();
         this.children = [];
@@ -1265,4 +1266,32 @@ test('a late appearance frame from a failed render cannot release the retry fram
         item.destroy();
     }
     assert.deepEqual(cancelled, [1, 2]);
+});
+
+test('focus moving to an adopted action keeps the dismissal timer paused', t => {
+    t.mock.timers.enable();
+    const notifier = new Notifier();
+    const action = document.createElement('button');
+    const notification = notifier.simple({
+        message: 'Keep access to the action',
+        duration: 300,
+        pauseOnHover: false,
+        renderActions: () => action,
+    });
+    try {
+        const element = notification.element;
+        // An adopted element keeps its original realm's Node prototype.
+        Object.setPrototypeOf(action, {});
+
+        element.dispatchEvent({type: 'focusin'});
+        element.dispatchEvent({type: 'focusout', relatedTarget: action});
+        t.mock.timers.tick(450);
+        assert.equal(notifier.firstNotify, notification);
+
+        element.dispatchEvent({type: 'focusout', relatedTarget: document.body});
+        t.mock.timers.tick(450);
+        assert.equal(notifier.firstNotify, null);
+    } finally {
+        notifier.destroy();
+    }
 });
