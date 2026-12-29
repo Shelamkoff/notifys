@@ -424,3 +424,79 @@ test('notification content keeps inline spacing and close alignment in both docu
         }
     }
 });
+
+for (const width of [320, 375, 500]) {
+    test(`preformatted trusted message text wraps without displacing standard controls (${width}px)`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
+        await page.setViewportSize({width, height: 800});
+        const text = 'Report result:\n  01234567890123456789012345678901234567890123456789012345678901234567890';
+        for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const actions of [false, true]) {
+            for (const tag of ['strong', 'pre']) {
+                await page.evaluate(({direction, expand, actions, tag, text}) => {
+                    document.documentElement.dir = direction;
+                    notifier.removeAll();
+                    window.actions = [];
+                    notifier.warning({
+                        title: 'Report', message: '<' + tag + '>' + text + '</' + tag + '>',
+                        allowHtml: true, expand, duration: 0,
+                        ...(actions ? {renderActions() {
+                            const group = document.createElement('div');
+                            group.className = 'notify__actions';
+                            const button = document.createElement('button');
+                            button.type = 'button';
+                            button.className = 'btn-outline';
+                            button.textContent = 'Dismiss';
+                            button.addEventListener('click', event => window.actions.push(event.isTrusted));
+                            group.appendChild(button);
+                            return group;
+                        }} : {}),
+                    });
+                }, {direction, expand, actions, tag, text});
+                const card = page.locator('.notify');
+                const receipt = await card.evaluate((element, tag) => {
+                    const bounds = element.getBoundingClientRect();
+                    const message = element.querySelector('.notify__message ' + tag);
+                    const messageBounds = message.closest('.notify__message').getBoundingClientRect();
+                    const range = document.createRange();
+                    range.selectNodeContents(message);
+                    const within = (inner, outer) => inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
+                    const rects = [...range.getClientRects()];
+                    const center = button => {
+                        const rect = button.getBoundingClientRect();
+                        const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+                        return {x, y, contained: within(rect, bounds), hit: button.contains(document.elementFromPoint(x, y))};
+                    };
+                    let whitespace = null;
+                    if (tag === 'pre') {
+                        const node = message.firstChild;
+                        range.setStart(node, 0); range.setEnd(node, 1);
+                        const line = range.getBoundingClientRect();
+                        const indentStart = node.textContent.indexOf('\n') + 1;
+                        range.setStart(node, indentStart); range.setEnd(node, indentStart + 2);
+                        const indent = range.getBoundingClientRect();
+                        whitespace = {newLine: indent.top > line.top, indent: indent.width > 0,
+                            style: getComputedStyle(message).whiteSpace};
+                    }
+                    const action = element.querySelector('.notify__actions button');
+                    return {text: message.textContent, lines: rects.length,
+                        contained: rects.every(rect => within(rect, bounds) && within(rect, messageBounds)),
+                        overflow: element.scrollWidth - element.clientWidth, whitespace,
+                        close: center(element.querySelector('.btn-close')), action: action ? center(action) : null};
+                }, tag);
+                const label = JSON.stringify({width, direction, expand, actions, tag, receipt});
+                assert.equal(receipt.text, text, label);
+                assert.ok(receipt.contained && receipt.overflow <= 1, label);
+                assert.ok(receipt.lines > 1, label);
+                if (tag === 'pre') assert.deepEqual(receipt.whitespace, {newLine: true, indent: true, style: 'pre-wrap'}, label);
+                assert.ok(receipt.close.contained && receipt.close.hit, label);
+                if (actions) {
+                    assert.ok(receipt.action?.contained && receipt.action.hit, label);
+                    await page.mouse.click(receipt.action.x, receipt.action.y);
+                    assert.deepEqual(await page.evaluate(() => window.actions), [true], label);
+                }
+                await page.mouse.click(receipt.close.x, receipt.close.y);
+                assert.equal(await page.evaluate(() => notifier.firstNotify), null, label);
+            }
+        }
+    });
+}
