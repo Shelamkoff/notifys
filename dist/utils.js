@@ -47,11 +47,11 @@ export function copyOptions(options) {
     for (const key of optionNames) {
         if (Object.prototype.hasOwnProperty.call(copy, key) || !(key in options))
             continue;
-        if (key === 'renderActions')
-            copy.renderActions = options.renderActions?.bind(options);
-        else
-            Object.assign(copy, { [key]: options[key] });
+        Object.assign(copy, { [key]: options[key] });
     }
+    // Own methods need their original receiver just like prototype methods.
+    if (typeof copy.renderActions === 'function')
+        copy.renderActions = copy.renderActions.bind(options);
     return copy;
 }
 export function withDefaultIcon(options, icon) {

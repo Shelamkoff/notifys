@@ -1295,3 +1295,56 @@ test('focus moving to an adopted action keeps the dismissal timer paused', t => 
         notifier.destroy();
     }
 });
+
+test('own action methods retain their original receiver across option snapshots', () => {
+    const notifier = new Notifier();
+    let reads = 0;
+    const options = {
+        message: 'Saved',
+        duration: 0,
+        get renderActions() {
+            reads++;
+            return function () {
+                assert.equal(this, options);
+                const button = document.createElement('button');
+                button.classList.add('action');
+                button.textContent = this.message;
+                return button;
+            };
+        },
+    };
+    try {
+        const direct = notifier.notify(new Notification(options));
+        const simple = notifier.simple(options);
+        const info = notifier.info(options);
+        for (const item of [direct, simple, info]) {
+            assert.equal(findByClass(item.element, 'action').textContent, 'Saved');
+        }
+        assert.equal(reads, 3);
+    } finally { notifier.destroy(); }
+});
+
+test('teardown reads a custom destroy method once and calls it on the notification', () => {
+    const notifier = new Notifier();
+    let reads = 0;
+    let disposed = 0;
+    const custom = {
+        element: document.createElement('div'),
+        options: {message: 'custom'},
+        render() { return this.element; },
+        unsetElement() { this.element.remove(); },
+        get destroy() {
+            if (++reads !== 1) return undefined;
+            return function () {
+                assert.equal(this, custom);
+                this.unsetElement();
+                disposed++;
+            };
+        },
+    };
+    notifier.notify(custom);
+    notifier.destroy();
+    assert.equal(reads, 1);
+    assert.equal(disposed, 1);
+    assert.equal(custom.element.parentElement, null);
+});

@@ -192,8 +192,9 @@ export class Notifier {
         }
     }
     destroyNotification(notification) {
-        if (notification.destroy)
-            notification.destroy();
+        const destroy = notification.destroy;
+        if (destroy)
+            destroy.call(notification);
         else
             notification.unsetElement();
     }
