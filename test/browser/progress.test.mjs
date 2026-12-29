@@ -114,3 +114,130 @@ test('motion preference changes retain a hover-paused countdown and the remainin
     assert.ok(Math.abs((removed - resumedAt) - remaining) < 500,
         `remaining lifetime ${removed - resumedAt}ms should be near ${remaining}ms`);
 });
+
+test('native stopped descendant focus events still pause and resume each notifier lifetime', {timeout: 60000}, async t => {
+    const page = await browser.newPage({viewport: {width: 800, height: 600}});
+    t.after(() => page.close());
+    await page.clock.install({time: new Date('2026-01-01T00:00:00Z')});
+    await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+    await page.route(`${base}**`, async route => {
+        const name = new URL(route.request().url()).pathname.slice(1);
+        if (!name) {
+            await route.fulfill({contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="/notify.css"><button id="before-a">Before</button>'});
+            return;
+        }
+        assert.match(name, /^[\w.-]+\.(js|css)$/);
+        await route.fulfill({
+            contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+            body: await readFile(new URL(`../../dist/${name}`, import.meta.url)),
+        });
+    });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(base);
+    const read = () => page.evaluate(() => {
+        const {owner, sibling, item, other, removed, stopped} = window.pair;
+        return {
+            active: document.activeElement?.id,
+            alive: Boolean(item.element),
+            progress: item.element?.querySelector('.notify__progress')?.style.animationPlayState,
+            owner: owner.firstNotify === item && owner.lastNotify === item,
+            other: sibling.firstNotify === other && sibling.lastNotify === other,
+            removed: [...removed],
+            stopped: [...stopped],
+        };
+    });
+    for (const expand of [false, true]) {
+        for (const event of ['focusin', 'focusout', 'both', 'none']) {
+            for (const hover of [false, true]) {
+                // Both owners start together; the other notification never
+                // owns focus. Exercise native descendant event isolation,
+                // including a move between actions in the same notification.
+                await page.evaluate(async ({expand, event, hover}) => {
+                    const {Notifier} = await import('/index.js');
+                    const owner = new Notifier('top-left');
+                    const after = document.body.appendChild(document.createElement('button'));
+                    after.id = 'after-a';
+                    after.textContent = 'After';
+                    const sibling = new Notifier('bottom-right');
+                    const removed = [], stopped = [];
+                    const item = owner.simple({
+                        message: 'A', duration: 1000, pauseOnHover: hover, expand,
+                        renderActions() {
+                            const actions = document.createElement('div');
+                            actions.className = 'notify__actions';
+                            for (let index = 0; index < 2; index++) {
+                                const button = actions.appendChild(document.createElement('button'));
+                                button.className = 'btn-text';
+                                button.id = 'action-' + index;
+                                button.textContent = 'Action ' + index;
+                                for (const type of ['focusin', 'focusout']) {
+                                    if (event === type || event === 'both') {
+                                        button.addEventListener(type, focusEvent => {
+                                            stopped.push([type, focusEvent.isTrusted]);
+                                            focusEvent.stopPropagation();
+                                        });
+                                    }
+                                }
+                            }
+                            return actions;
+                        },
+                    });
+                    const other = sibling.simple({message: 'B', duration: 1000, pauseOnHover: false});
+                    item.onRemoved = () => removed.push('A');
+                    other.onRemoved = () => removed.push('B');
+                    window.pair = {owner, sibling, item, other, removed, stopped, after};
+                }, {expand, event, hover});
+                const label = JSON.stringify({expand, event, hover});
+                try {
+                    const outside = expand ? 'after-a' : 'before-a';
+                    const entered = expand ? 'action-1' : 'action-0';
+                    await page.locator('#' + outside).focus();
+                    await page.clock.runFor(200);
+                    await page.keyboard.press(expand ? 'Shift+Tab' : 'Tab');
+                    const focused = await read();
+                    assert.equal(focused.active, entered, label);
+                    assert.equal(focused.progress, 'paused', label);
+                    await page.keyboard.press(expand ? 'Shift+Tab' : 'Tab');
+                    assert.equal((await read()).progress, 'paused', label);
+                    await page.keyboard.press(expand ? 'Tab' : 'Shift+Tab');
+                    assert.equal((await read()).active, entered, label);
+                    await page.clock.runFor(1050);
+                    const held = await read();
+                    assert.deepEqual([held.alive, held.owner, held.other, held.removed], [true, true, false, ['B']], label);
+                    assert.equal(held.progress, 'paused', label);
+                    if (hover) {
+                        const box = await page.locator('.notify__container.top-left .notify').boundingBox();
+                        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+                    }
+                    await page.keyboard.press(expand ? 'Tab' : 'Shift+Tab');
+                    const left = await read();
+                    assert.equal(left.active, outside, label);
+                    assert.equal(left.progress, hover ? 'paused' : 'running', label);
+                    if (hover) {
+                        await page.clock.runFor(1100);
+                        assert.equal((await read()).alive, true, label);
+                        await page.mouse.move(799, 599);
+                        assert.equal((await read()).progress, 'running', label);
+                    }
+                    await page.clock.runFor(700);
+                    assert.equal((await read()).alive, true, label);
+                    await page.clock.runFor(150);
+                    const closed = await read();
+                    assert.deepEqual([closed.alive, closed.owner, closed.other, closed.removed], [false, false, false, ['B', 'A']], label);
+                    if (event !== 'none') {
+                        assert.ok(closed.stopped.length > 0 && closed.stopped.every(([, trusted]) => trusted), label);
+                    } else assert.deepEqual(closed.stopped, [], label);
+                } finally {
+                    await page.evaluate(() => {
+                        window.pair.owner.destroy();
+                        window.pair.sibling.destroy();
+                        window.pair.after.remove();
+                    });
+                    assert.equal(await page.locator('.notify__container').count(), 0, label);
+                }
+            }
+        }
+    }
+    assert.deepEqual(errors, []);
+});

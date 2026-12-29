@@ -258,10 +258,12 @@ export class Notification {
                 updatePause();
             });
         }
+        // A custom action can stop focus events from bubbling. Observe
+        // actual focus on this notification before descendant handlers run.
         element.addEventListener('focusin', () => {
             focused = true;
             updatePause();
-        });
+        }, { capture: true });
         element.addEventListener('focusout', event => {
             const target = event.relatedTarget;
             // Adopted controls keep their original realm's Node prototype.
@@ -269,7 +271,7 @@ export class Notification {
                 return;
             focused = false;
             updatePause();
-        });
+        }, { capture: true });
         // Listener registration itself can deliver focus or hover events.
         // Respect their state before scheduling the first dismissal.
         updatePause();

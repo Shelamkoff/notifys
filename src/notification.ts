@@ -271,17 +271,19 @@ export class Notification implements INotification {
             });
         }
 
+        // A custom action can stop focus events from bubbling. Observe
+        // actual focus on this notification before descendant handlers run.
         element.addEventListener('focusin', () => {
             focused = true;
             updatePause();
-        });
+        }, {capture: true});
         element.addEventListener('focusout', event => {
             const target = event.relatedTarget;
             // Adopted controls keep their original realm's Node prototype.
             if (target && 'nodeType' in target && element.contains(target as Node)) return;
             focused = false;
             updatePause();
-        });
+        }, {capture: true});
 
         // Listener registration itself can deliver focus or hover events.
         // Respect their state before scheduling the first dismissal.
