@@ -320,7 +320,11 @@ export class Notification {
         if (!animation)
             return;
         element.classList.add('animate__animated');
+        const attempt = this.renderAttempt;
         const frame = requestAnimationFrame(() => {
+            // A callback already queued before rollback must not clear a retry's handle.
+            if (attempt !== this.renderAttempt)
+                return;
             this.appearFrame = undefined;
             if (this.state === 'visible' && this._element === element)
                 element.classList.add(animation);

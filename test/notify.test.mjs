@@ -1246,3 +1246,23 @@ test('the last notification can be read and removed without Array.prototype.at',
         notifier.destroy();
     }
 });
+
+test('a late appearance frame from a failed render cannot release the retry frame', t => {
+    const frames = [];
+    const cancelled = [];
+    t.mock.method(window, 'requestAnimationFrame', callback => frames.push(callback));
+    t.mock.method(window, 'cancelAnimationFrame', id => cancelled.push(id));
+    const timer = t.mock.method(window, 'setTimeout', () => { throw new Error('timer unavailable'); });
+    const item = new Notification({message: 'retry', duration: 300, appearAnimation: 'fadeIn'});
+
+    assert.throws(() => item.render(), /timer unavailable/);
+    timer.mock.restore();
+    const element = item.render();
+    try {
+        frames[0](0);
+        assert.equal(element.classList.contains('animate__fadeIn'), false);
+    } finally {
+        item.destroy();
+    }
+    assert.deepEqual(cancelled, [1, 2]);
+});
