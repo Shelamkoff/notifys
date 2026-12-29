@@ -79,6 +79,8 @@ notifier.warning({
 });
 ```
 
+Standard action buttons (`btn-outline` and `btn-text`) wrap long labels. Simple notifications with a `notify__actions` group use intrinsic CSS Grid columns to preserve the icon and close control in browsers supporting `:has()`; older engines retain the flex layout.
+
 ## HTML content
 
 Messages render as text by default. Use `allowHtml: true` for a trusted HTML message.

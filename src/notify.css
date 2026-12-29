@@ -142,6 +142,40 @@
     margin-left: auto;
 }
 
+/* Reserve the icon and close control's intrinsic space before sharing the
+   remainder between the message and actions. Flex shrinking the action
+   row after allowing emergency word breaks can squeeze ordinary labels. */
+.notify:not(.notify__expanded) .notify__body:has(> .notify__actions) {
+    display: grid;
+    grid-template-columns: auto minmax(min-content, auto) minmax(0, auto) auto;
+}
+
+.notify:not(.notify__expanded) .notify__body:has(> .notify__actions) > .notify__icon__wrapper {
+    grid-column: 1;
+}
+
+.notify:not(.notify__expanded) .notify__body:has(> .notify__actions) > .notify__message {
+    grid-column: 2;
+}
+
+.notify:not(.notify__expanded) .notify__body:has(> .notify__actions) > .notify__actions {
+    grid-column: 3;
+}
+
+.notify:not(.notify__expanded) .notify__body:has(> .notify__actions) > .btn-close {
+    grid-column: 4;
+}
+
+.notify__expanded .notify__actions button.btn-outline,
+.notify__expanded .notify__actions button.btn-text {
+    overflow-wrap: anywhere;
+}
+
+/* Keep the legacy flex fallback unchanged where :has() is unavailable. */
+.notify:not(.notify__expanded) .notify__body:has(> .notify__actions) > .notify__actions button:is(.btn-outline, .btn-text) {
+    overflow-wrap: anywhere;
+}
+
 .notify__actions button.btn-outline {
     margin-right: .5rem;
     padding: .5rem;

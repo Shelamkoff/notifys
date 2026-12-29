@@ -222,3 +222,135 @@ test('expanded notification titles keep the close control reachable at narrow wi
         }
     }
 });
+
+for (const expand of [false, true]) {
+    for (const style of ['btn-outline', 'btn-text']) {
+        for (const width of [320, 375, 500]) {
+            test(`localized action labels and normal controls remain readable in ${expand ? 'expanded' : 'simple'} notifications (${style}, ${width}px)`, {timeout: 30000}, async t => {
+                const page = await mount(t, {width, position: 'top-center', expand, count: 0});
+                await page.setViewportSize({width, height: 380});
+                const longLabel = 'Rechnungsabschlussbestätigungserinnerungsübersicht';
+                const scenarios = [
+                    {labels: ['Retry'], message: 'Your changes have not been saved. Please review before continuing.'},
+                    {labels: [longLabel], message: 'Please review.'},
+                    {labels: ['Retry', longLabel, 'Continue'], message: 'Please review.'},
+                    {labels: ['Retry', 'View details', 'Dismiss', 'Learn more', 'Continue'],
+                        message: 'Your changes have not been saved. Please review before continuing.'},
+                ];
+                for (const direction of ['ltr', 'rtl']) {
+                    await page.evaluate(dir => { document.documentElement.dir = dir; }, direction);
+                    for (const {labels, message} of scenarios) {
+                        await page.evaluate(({expand, style, labels, message}) => {
+                            notifier.removeAll();
+                            window.actions = [];
+                            notifier.warning({
+                                expand, title: 'Details', message, duration: 0,
+                                renderActions() {
+                                    const actions = document.createElement('div');
+                                    actions.className = 'notify__actions';
+                                    for (const label of labels) {
+                                        const button = document.createElement('button');
+                                        button.type = 'button';
+                                        button.className = style;
+                                        button.textContent = label;
+                                        button.addEventListener('click', event => window.actions.push({label, trusted: event.isTrusted}));
+                                        actions.appendChild(button);
+                                    }
+                                    return actions;
+                                },
+                            });
+                        }, {expand, style, labels, message});
+                        const card = page.locator('.notify');
+                        const geometry = await card.evaluate(element => {
+                            const cardRect = element.getBoundingClientRect();
+                            const within = (inner, outer) => inner.left >= outer.left - .5 && inner.right <= outer.right + .5
+                                && inner.top >= outer.top - .5 && inner.bottom <= outer.bottom + .5;
+                            const measure = node => {
+                                const range = document.createRange();
+                                range.selectNodeContents(node);
+                                const rects = [...range.getClientRects()];
+                                const bounds = node.getBoundingClientRect();
+                                return {label: node.textContent, lines: rects.length,
+                                    contained: rects.every(rect => within(rect, bounds) && within(rect, cardRect))};
+                            };
+                            // Every single-card control must be visible and genuinely hit-testable.
+                            // Click the measured center with Playwright's real mouse below.
+                            const center = button => {
+                                const rect = button.getBoundingClientRect();
+                                const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+                                return {x, y, contained: within(rect, cardRect),
+                                    hit: button.contains(document.elementFromPoint(x, y))};
+                            };
+                            return {message: measure(element.querySelector('.notify__message')),
+                                overflow: element.scrollWidth - element.clientWidth,
+                                actions: [...element.querySelectorAll('.notify__actions button')].map(button =>
+                                    ({...measure(button), center: center(button)})),
+                                close: center(element.querySelector('.btn-close'))};
+                        });
+                        assert.equal(geometry.message.label, message);
+                        assert.equal(geometry.message.contained, true, 'the message must remain readable inside its own box and the card');
+                        if (message === 'Please review.') assert.ok(geometry.message.lines <= 2, JSON.stringify(geometry));
+                        assert.deepEqual(geometry.actions.map(action => action.label), labels);
+                        assert.ok(geometry.overflow <= 1, JSON.stringify(geometry));
+                        for (const action of geometry.actions) {
+                            assert.equal(action.contained, true, `${action.label} must fit inside its own control and the card`);
+                            assert.ok(action.center.contained && action.center.hit, JSON.stringify(action));
+                            if (action.label === 'Retry' || action.label === 'Continue' || action.label === 'Dismiss') {
+                                assert.equal(action.lines, 1, `ordinary action must not be squeezed: ${JSON.stringify(action)}`);
+                            } else if (action.label === longLabel && width === 320) {
+                                assert.ok(action.lines > 1, 'a long word must wrap on the narrow viewport');
+                            }
+                            await page.mouse.click(action.center.x, action.center.y);
+                        }
+                        assert.deepEqual(await page.evaluate(() => window.actions), labels.map(label => ({label, trusted: true})));
+                        assert.ok(geometry.close.contained && geometry.close.hit, JSON.stringify(geometry.close));
+                        await page.mouse.click(geometry.close.x, geometry.close.y);
+                        assert.equal(await page.evaluate(() => notifier.firstNotify), null);
+                    }
+                }
+            });
+        }
+    }
+}
+
+test('simple standard action groups also retain the close control without an icon', {timeout: 20000}, async t => {
+    const page = await mount(t, {width: 320, position: 'top-center', expand: false, count: 0});
+    const label = 'Rechnungsabschlussbestätigungserinnerungsübersicht';
+    for (const direction of ['ltr', 'rtl']) {
+        await page.evaluate(({direction, label}) => {
+            document.documentElement.dir = direction;
+            notifier.removeAll();
+            window.actions = [];
+            notifier.simple({
+                message: 'Please review.',
+                duration: 0,
+                renderActions() {
+                    const actions = document.createElement('div');
+                    actions.className = 'notify__actions';
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'btn-text';
+                    button.textContent = label;
+                    button.addEventListener('click', () => window.actions.push(label));
+                    actions.appendChild(button);
+                    return actions;
+                },
+            });
+        }, {direction, label});
+        const card = page.locator('.notify');
+        assert.equal(await card.locator('.notify__icon__wrapper').count(), 0);
+        const button = card.getByRole('button', {name: label, exact: true});
+        assert.equal(await button.evaluate(element => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const bounds = element.getBoundingClientRect();
+            const rects = [...range.getClientRects()];
+            return rects.length > 1 && rects.every(rect => rect.left >= bounds.left - .5 && rect.right <= bounds.right + .5);
+        }), true);
+        await assertReachable(card, 1);
+        await button.click();
+        assert.deepEqual(await page.evaluate(() => window.actions), [label]);
+        await card.getByRole('button', {name: 'Close notification'}).click();
+        assert.equal(await page.evaluate(() => notifier.firstNotify), null);
+    }
+});
