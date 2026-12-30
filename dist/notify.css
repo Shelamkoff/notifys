@@ -186,6 +186,25 @@
     max-inline-size: 100%;
 }
 
+/* A native date editor contains intrinsic calendar segments that cannot
+   be compressed like a text field or range. Let this action row wrap rather
+   than clip its segments or cover dismissal. Keep enough text basis for a
+   readable wrap on narrow enlarged-text cards. */
+.notify:not(.notify__expanded) .notify__body:has(> .notify__actions > input[type="date" i]) {
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.notify:not(.notify__expanded) .notify__body:has(> .notify__actions > input[type="date" i]) > .notify__message {
+    flex: 1 1 4ch;
+}
+
+.notify:not(.notify__expanded) .notify__body:has(> .notify__actions > input[type="date" i]) > .notify__actions {
+    flex: 0 1 auto;
+    min-inline-size: min-content;
+    max-inline-size: 100%;
+}
+
 /* Wide native dropdowns and single-line inputs must remain inside an
    expanded notification's action row, even when the close button is in the header. */
 .notify__expanded .notify__body > .notify__actions > :is(select, input:where(:not([type]), [type="text" i], [type="email" i], [type="search" i], [type="url" i], [type="tel" i], [type="password" i])) {

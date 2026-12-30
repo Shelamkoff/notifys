@@ -1110,3 +1110,104 @@ for (const width of [320, 500]) {
         }
     });
 }
+
+for (const width of [320, 500]) {
+    test(`native date actions retain the complete segmented editor at ${width}px`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
+        await page.setViewportSize({width, height: 1100});
+        for (const fontSize of [16, 32]) for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const mode of ['default', 'bounded', 'mixed', 'wide']) {
+            // An authored 180px content width is included when that width
+            // fits the entire action row, not a deliberately oversized editor.
+            if (expand && fontSize === 32 && width === 320 && mode === 'wide') continue;
+            await page.evaluate(({expand, direction, mode, fontSize}) => {
+                document.documentElement.dir = direction;
+                document.documentElement.style.fontSize = fontSize + 'px';
+                notifier.removeAll();
+                window.actions = [];
+                window.dateItem = notifier.info({title: 'Retry settings', message: 'Adjust the retry setting.', duration: 0, expand, renderActions() {
+                    const group = document.createElement('div'); group.className = 'notify__actions';
+                    const input = document.createElement('input'); input.type = 'date';
+                    input.setAttribute('aria-label', 'Retry date'); input.value = '2026-01-15';
+                    if (mode === 'bounded') { input.min = '2020-01-01'; input.max = '2030-12-31'; }
+                    if (mode === 'wide') input.style.width = '180px';
+                    input.addEventListener('input', event => window.actions.push(['date', input.value, event.isTrusted]));
+                    group.append(input);
+                    if (mode === 'mixed') {
+                        const button = document.createElement('button'); button.type = 'button';
+                        button.className = 'btn-text'; button.textContent = 'Save';
+                        button.addEventListener('click', event => window.actions.push(['save', event.isTrusted]));
+                        group.append(button);
+                    }
+                    return group;
+                }});
+                dateItem.onRemoved = () => window.actions.push(['removed']);
+                window.sentinel = notifier.info({message: 'Independent notification', duration: 0});
+            }, {expand, direction, mode, fontSize});
+            const receipt = await page.evaluate(() => {
+                const element = dateItem.element;
+                const card = element.getBoundingClientRect();
+                const input = element.querySelector('input');
+                const slider = input.getBoundingClientRect();
+                const group = input.parentElement.getBoundingClientRect();
+                const dismiss = element.querySelector('.btn-close');
+                const close = dismiss.getBoundingClientRect();
+                const sample = input.cloneNode(true);
+                sample.style.position = 'absolute'; sample.style.visibility = 'hidden'; document.body.append(sample);
+                const intrinsic = sample.getBoundingClientRect().width; sample.remove();
+                const within = (inner, outer) => inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
+                const hit = (target, x, y) => target.contains(document.elementFromPoint(x, y));
+                const left = slider.x + 3, right = slider.right - 3, y = slider.y + slider.height / 2;
+                const closeX = close.x + close.width / 2, closeY = close.y + close.height / 2;
+                const overlap = Math.max(0, Math.min(slider.right, close.right) - Math.max(slider.left, close.left)) *
+                    Math.max(0, Math.min(slider.bottom, close.bottom) - Math.max(slider.top, close.top));
+                const next = sentinel.element.getBoundingClientRect();
+                const upper = card.top < next.top ? card : next, lower = upper === card ? next : card;
+                const gapX = Math.max(upper.left, lower.left) + 10, gapY = (upper.bottom + lower.top) / 2;
+                return {width: slider.width, intrinsic, left, right, y, closeX, closeY, overlap, gapX, gapY,
+                    horizontal: within(slider, card) && within(slider, group) && within(close, card),
+                    hit: hit(input, left, y) && hit(input, right, y), closeHit: hit(dismiss, closeX, closeY),
+                    overflow: element.scrollWidth - element.clientWidth};
+            });
+            const label = JSON.stringify({width, fontSize, direction, expand, mode, receipt});
+            assert.ok(receipt.horizontal && receipt.hit && receipt.closeHit && receipt.overlap <= .5 && receipt.overflow <= 1, label);
+            assert.ok(Math.abs(receipt.width - receipt.intrinsic) <= .5, label);
+            if (!expand && fontSize === 16 && (width === 500 || mode === 'default' || mode === 'bounded')) {
+                // The usual unconstrained inline arrangement stays inline.
+                assert.ok(Math.abs(receipt.y - receipt.closeY) <= .5, label);
+            }
+            const date = page.locator('.notify').filter({has: page.locator('input[type=date]')}).locator('input');
+            // The input's two physical ends include native segmented-editor
+            // and picker affordances. Neither may be covered by dismissal.
+            for (const x of [receipt.left, receipt.right]) {
+                await page.mouse.click(x, receipt.y);
+                assert.equal(await date.evaluate(input => document.activeElement === input), true, label);
+                await page.keyboard.press('Escape');
+                assert.equal(await page.evaluate(() => dateItem.element?.isConnected === true), true, label);
+            }
+            // Select a real calendar segment, not a synthetic change event.
+            const textX = direction === 'ltr' ? receipt.left + 18 : receipt.right - 18;
+            await page.mouse.click(textX, receipt.y);
+            await page.keyboard.press('ArrowUp');
+            const updated = await date.inputValue();
+            assert.ok(/^202[0-9]-\d\d-\d\d$/.test(updated) && updated !== '2026-01-15', JSON.stringify({label, updated}));
+            await page.keyboard.press('ArrowDown');
+            assert.equal(await date.inputValue(), '2026-01-15', label);
+            assert.ok(await page.evaluate(() => window.actions.some(event => event[0] === 'date' && event[2]) && window.actions.every(event => event[0] !== 'date' || event[2])), label);
+            if (mode === 'mixed') {
+                await page.getByRole('button', {name: 'Save', exact: true}).click();
+                assert.deepEqual(await page.evaluate(() => window.actions.at(-1)), ['save', true], label);
+            }
+            await page.evaluate(({gapX, gapY}) => {
+                const button = document.createElement('button'); button.type = 'button'; button.id = 'behind-gap';
+                Object.assign(button.style, {position: 'fixed', left: `${gapX - 4}px`, top: `${gapY - 2}px`, width: '8px', height: '4px', border: '0', padding: '0'});
+                button.addEventListener('click', event => window.actions.push(['behind', event.isTrusted])); document.body.append(button);
+            }, receipt);
+            await page.mouse.click(receipt.gapX, receipt.gapY);
+            assert.deepEqual(await page.evaluate(() => window.actions.at(-1)), ['behind', true], label);
+            await page.evaluate(() => document.getElementById('behind-gap').remove());
+            await page.mouse.click(receipt.closeX, receipt.closeY);
+            assert.deepEqual(await page.evaluate(() => window.actions.filter(e => e[0] === 'removed')), [['removed']], label);
+            assert.equal(await page.evaluate(() => notifier.firstNotify === sentinel && notifier.lastNotify === sentinel), true, label);
+        }
+    });
+}
