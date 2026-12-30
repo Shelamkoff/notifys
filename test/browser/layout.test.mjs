@@ -685,7 +685,7 @@ for (const width of [320, 375, 500]) {
 
 test('typing at either end of a reply action never presses the adjacent dismiss button', {timeout: 50000}, async t => {
     const page = await mount(t, {width: 320, position: 'top-center', expand: false, count: 0});
-    for (const width of [320, 500]) for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const field of ['default', 'text', 'compact']) {
+    for (const width of [320, 500]) for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const field of ['default', 'text', 'empty', 'compact']) {
         await page.setViewportSize({width, height: 360});
         await page.evaluate(({expand, direction, field}) => {
             document.documentElement.dir = direction;
@@ -695,7 +695,8 @@ test('typing at either end of a reply action never presses the adjacent dismiss 
                 group.className = 'notify__actions';
                 const input = document.createElement('input');
                 input.setAttribute('aria-label', 'Quick reply');
-                if (field !== 'default') input.type = 'text';
+                if (field === 'empty') input.setAttribute('type', '');
+                else if (field !== 'default') input.type = 'text';
                 if (field === 'compact') {
                     input.style.boxSizing = 'border-box';
                     input.style.width = '68px';
@@ -705,6 +706,8 @@ test('typing at either end of a reply action never presses the adjacent dismiss 
             }});
         }, {expand, direction, field});
         const input = page.getByRole('textbox', {name: 'Quick reply'});
+        assert.equal(await input.evaluate(el => el.type), 'text');
+        if (field === 'empty') assert.equal(await input.getAttribute('type'), '');
         const rect = await input.boundingBox();
         const close = page.getByRole('button', {name: 'Close notification'});
         const dismiss = await close.boundingBox();
@@ -835,7 +838,7 @@ for (const width of [320, 500]) {
         const page = await mount(t, {width, position: 'top-center', expand: true, count: 0});
         await page.setViewportSize({width, height: 500});
         for (const direction of ['ltr', 'rtl']) {
-            for (const type of ['default', 'text', 'email', 'search', 'url', 'tel', 'password', 'compact']) {
+            for (const type of ['default', 'text', 'empty', 'email', 'search', 'url', 'tel', 'password', 'compact']) {
                 await page.evaluate(({type, direction}) => {
                     document.documentElement.dir = direction;
                     notifier.removeAll();
@@ -844,7 +847,8 @@ for (const width of [320, 500]) {
                         const group = document.createElement('div');
                         group.className = 'notify__actions';
                         const input = document.createElement('input');
-                        if (type !== 'default' && type !== 'compact') input.type = type;
+                        if (type === 'empty') input.setAttribute('type', '');
+                        else if (type !== 'default' && type !== 'compact') input.type = type;
                         input.size = 40;
                         if (type === 'compact') {
                             input.style.boxSizing = 'border-box';
@@ -866,13 +870,17 @@ for (const width of [320, 500]) {
                     const y = rect.top + rect.height / 2;
                     const x = [rect.left + 5, rect.right - 5];
                     const within = outer => rect.left >= outer.left - .5 && rect.right <= outer.right + .5;
-                    return {width: rect.width, x, y, size: element.size,
+                    return {width: rect.width, x, y, size: element.size, type: element.type, rawType: element.getAttribute('type'),
                         contained: within(bounds) && within(group),
                         hit: x.every(point => document.elementFromPoint(point, y) === element),
                         overflow: card.scrollWidth - card.clientWidth};
                 });
                 const label = JSON.stringify({width, direction, type, receipt});
                 assert.equal(receipt.size, 40, label);
+                if (type === 'empty') {
+                    assert.equal(receipt.type, 'text', label);
+                    assert.equal(receipt.rawType, '', label);
+                }
                 assert.ok(receipt.width > 20 && receipt.contained && receipt.hit && receipt.overflow <= 1, label);
                 if (type === 'compact') assert.equal(receipt.width, 68, label);
                 for (const x of receipt.x) {
