@@ -135,3 +135,25 @@ test('Clear all retires visible and queued demo previews without blocking later 
     assert.deepEqual(await messages(), ['New example']);
     assert.equal(await page.locator('#stage .notify__success').count(), 1);
 });
+
+test('the duration slider has a unit-bearing accessible name and its keyboard value stays synchronized', async t => {
+    const page = await openPlayground(t);
+    const slider = page.getByRole('slider', {name: 'Duration in milliseconds', exact: true});
+    const number = page.getByRole('spinbutton', {name: 'Duration in milliseconds', exact: true});
+    assert.equal(await slider.count(), 1, 'duration range needs an accessible name');
+    const expectDuration = async value => {
+        assert.equal(await slider.inputValue(), String(value));
+        assert.equal(await number.inputValue(), String(value));
+        assert.equal(await page.locator('#durationLabel').innerText(), `${value} ms`);
+        assert.equal(JSON.parse(await page.locator('#optionsPreview').textContent()).duration, value);
+    };
+    await expectDuration(3000);
+    await slider.press('ArrowRight');
+    await expectDuration(3250);
+    await number.fill('1750');
+    await expectDuration(1750);
+    await slider.press('Home');
+    await expectDuration(0);
+    await slider.press('End');
+    await expectDuration(8000);
+});
