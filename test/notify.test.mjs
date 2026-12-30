@@ -231,24 +231,29 @@ test('a duration beyond the platform timer limit stays visible', async () => {
     }
 });
 
-test('pauseOnHover suspends and resumes both lifetime and progress state', async () => {
+test('pauseOnHover suspends and resumes both lifetime and progress state', t => {
+    t.mock.timers.enable();
+    t.mock.method(performance, 'now', () => Date.now());
     const notifier = new Notifier();
     const notification = notifier.simple({message: 'pause', duration: 35, pauseOnHover: true});
     const element = notification.element;
     const progress = findByClass(element, 'notify__progress');
 
-    await delay(10);
+    t.mock.timers.tick(10);
     element.dispatchEvent({type: 'mouseenter'});
     assert.equal(progress.style.animationPlayState, 'paused');
 
-    await delay(45);
+    t.mock.timers.tick(45);
     assert.notEqual(notification.element, undefined);
 
     element.dispatchEvent({type: 'mouseleave'});
     assert.equal(progress.style.animationPlayState, 'running');
 
-    await delay(40);
+    t.mock.timers.tick(24);
+    assert.equal(notifier.firstNotify, notification);
+    t.mock.timers.tick(1);
     assert.equal(notification.element, undefined);
+    assert.equal(notifier.firstNotify, null);
     notifier.destroy();
 });
 
