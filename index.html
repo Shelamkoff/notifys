@@ -939,12 +939,12 @@
 
     function highlight(source) {
       const escaped = source.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      return escaped
-        .replace(/(\b(?:const|new)\b)/g, '<span class="tok-key">$1</span>')
-        .replace(/('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/g, '<span class="tok-str">$1</span>')
-        .replace(/\b(true|false)\b/g, '<span class="tok-bool">$1</span>')
-        .replace(/\b(\d+)\b/g, '<span class="tok-num">$1</span>')
-        .replace(/\b(Notifier|notifier|info|success|warning|error|simple)\b/g, '<span class="tok-fn">$1</span>');
+      // Tokenize once so a later rule cannot highlight markup produced by an earlier one.
+      const tokens = /('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|\b(const|new)\b|\b(true|false)\b|\b(\d+)\b|\b(?:Notifier|notifier|info|success|warning|error|simple)\b/g;
+      return escaped.replace(tokens, (token, string, keyword, boolean, number) => {
+        const kind = string ? 'str' : keyword ? 'key' : boolean ? 'bool' : number ? 'num' : 'fn';
+        return `<span class="tok-${kind}">${token}</span>`;
+      });
     }
 
     function syncPreview() {
