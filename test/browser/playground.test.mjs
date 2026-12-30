@@ -157,3 +157,32 @@ test('the duration slider has a unit-bearing accessible name and its keyboard va
     await slider.press('End');
     await expectDuration(8000);
 });
+
+test('generated examples include the optional animation stylesheet only when an animation is selected', async t => {
+    const page = await openPlayground(t);
+    const animationLink = await page.locator('link[href*="/animate.css/"]').getAttribute('href');
+    const version = /\/animate\.css\/([^/]+)\//.exec(animationLink)?.[1];
+    assert.ok(version, 'the playground pins its optional animation stylesheet');
+    for (const [appear, disappear] of [
+        ['fadeInDown', 'fadeOutUp'], ['fadeInDown', ''], ['', 'fadeOutUp'], ['', ''],
+    ]) {
+        await page.locator('#appear').selectOption(appear);
+        await page.locator('#disappear').selectOption(disappear);
+        await page.getByRole('button', {name: 'Code', exact: true}).click();
+        await page.locator('#copyCode').click();
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        assert.equal(await page.locator('#codePreview').innerText(), copied);
+        assert.match(copied, /import 'notifys\/style\.css';/);
+        if (appear || disappear) {
+            assert.ok(copied.includes(`npm install animate.css@${version}`));
+            assert.match(copied, /import 'animate\.css\/animate\.min\.css';/);
+        } else {
+            assert.doesNotMatch(copied, /animate\.css/);
+        }
+        if (appear) assert.ok(copied.includes(`appearAnimation: ${JSON.stringify(appear)},`));
+        else assert.doesNotMatch(copied, /\bappearAnimation:/);
+        if (disappear) assert.ok(copied.includes(`disappearAnimation: ${JSON.stringify(disappear)},`));
+        else assert.doesNotMatch(copied, /\bdisappearAnimation:/);
+        await page.getByRole('button', {name: 'Demo', exact: true}).click();
+    }
+});

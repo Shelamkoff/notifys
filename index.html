@@ -937,6 +937,14 @@
       return `const notifier = new Notifier(${JSON.stringify(position.value)});\n\nnotifier.${type.value}({\n${lines.join('\n')}\n});`;
     }
 
+    function exampleSource(options) {
+      const imports = ["import { Notifier } from 'notifys';", "import 'notifys/style.css';"];
+      if (options.appearAnimation || options.disappearAnimation) {
+        imports.push('// Optional animations: npm install animate.css@4.1.1', "import 'animate.css/animate.min.css';");
+      }
+      return `${imports.join('\n')}\n\n${serializeOptions(options)}`;
+    }
+
     function highlight(source) {
       const escaped = source.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       // Tokenize once so a later rule cannot highlight markup produced by an earlier one.
@@ -949,7 +957,7 @@
 
     function syncPreview() {
       const options = getOptions();
-      const source = `import { Notifier } from 'notifys';\nimport 'notifys/style.css';\n\n${serializeOptions(options)}`;
+      const source = exampleSource(options);
       codePreview.innerHTML = highlight(source);
       optionsPreview.textContent = JSON.stringify({type: type.value, position: position.value, ...options}, null, 2);
       durationLabel.textContent = `${options.duration} ms`;
@@ -1040,7 +1048,7 @@
 
     $('copyCode').addEventListener('click', event => {
       const options = getOptions();
-      const source = `import { Notifier } from 'notifys';\nimport 'notifys/style.css';\n\n${serializeOptions(options)}`;
+      const source = exampleSource(options);
       copyText(source, event.currentTarget);
     });
     document.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', () => copyText(button.dataset.copy, button)));
