@@ -175,9 +175,9 @@
     max-inline-size: 100%;
 }
 
-/* Long option labels must not extend an expanded notification's native
-   dropdown beyond its action row, even when the close button is in the header. */
-.notify__expanded .notify__body > .notify__actions > select {
+/* Wide native dropdowns and single-line inputs must remain inside an
+   expanded notification's action row, even when the close button is in the header. */
+.notify__expanded .notify__body > .notify__actions > :is(select, input:where(:not([type]), [type="text" i], [type="email" i], [type="search" i], [type="url" i], [type="tel" i], [type="password" i])) {
     min-inline-size: 0;
     max-inline-size: 100%;
 }

@@ -829,3 +829,61 @@ test('single-line native action input types keep their entry and close controls 
         }
     }
 });
+
+for (const width of [320, 500]) {
+    test(`wide native text-entry actions fit the expanded action row at ${width}px`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: true, count: 0});
+        await page.setViewportSize({width, height: 500});
+        for (const direction of ['ltr', 'rtl']) {
+            for (const type of ['default', 'text', 'email', 'search', 'url', 'tel', 'password', 'compact']) {
+                await page.evaluate(({type, direction}) => {
+                    document.documentElement.dir = direction;
+                    notifier.removeAll();
+                    window.actions = [];
+                    const item = notifier.warning({title: 'Pending changes', message: 'Review changes.', duration: 0, expand: true, renderActions() {
+                        const group = document.createElement('div');
+                        group.className = 'notify__actions';
+                        const input = document.createElement('input');
+                        if (type !== 'default' && type !== 'compact') input.type = type;
+                        input.size = 40;
+                        if (type === 'compact') {
+                            input.style.boxSizing = 'border-box';
+                            input.style.width = '68px';
+                        }
+                        input.setAttribute('aria-label', 'Reply');
+                        input.addEventListener('input', event => window.actions.push(event.isTrusted));
+                        group.append(input);
+                        return group;
+                    }});
+                    item.onRemoved = () => window.actions.push('removed');
+                }, {type, direction});
+                const input = page.locator('.notify input');
+                const receipt = await input.evaluate(element => {
+                    const rect = element.getBoundingClientRect();
+                    const group = element.parentElement.getBoundingClientRect();
+                    const card = element.closest('.notify');
+                    const bounds = card.getBoundingClientRect();
+                    const y = rect.top + rect.height / 2;
+                    const x = [rect.left + 5, rect.right - 5];
+                    const within = outer => rect.left >= outer.left - .5 && rect.right <= outer.right + .5;
+                    return {width: rect.width, x, y, size: element.size,
+                        contained: within(bounds) && within(group),
+                        hit: x.every(point => document.elementFromPoint(point, y) === element),
+                        overflow: card.scrollWidth - card.clientWidth};
+                });
+                const label = JSON.stringify({width, direction, type, receipt});
+                assert.equal(receipt.size, 40, label);
+                assert.ok(receipt.width > 20 && receipt.contained && receipt.hit && receipt.overflow <= 1, label);
+                if (type === 'compact') assert.equal(receipt.width, 68, label);
+                for (const x of receipt.x) {
+                    await page.mouse.click(x, receipt.y);
+                    assert.equal(await input.evaluate(element => document.activeElement === element), true, label);
+                    await page.keyboard.type('x');
+                }
+                assert.equal(await input.inputValue(), 'xx', label);
+                await page.getByRole('button', {name: 'Close notification'}).click();
+                assert.deepEqual(await page.evaluate(() => window.actions), [true, true, 'removed'], label);
+            }
+        }
+    });
+}
