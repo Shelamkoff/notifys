@@ -170,3 +170,95 @@ for (const expand of [false, true]) {
         await page.close();
     });
 }
+
+for (const [forcedColors, colorScheme] of [['none', 'light'], ['active', 'light'], ['active', 'dark']]) {
+    test(`disabled standard actions retain native disabled affordance (${forcedColors}/${colorScheme})`, {timeout: 30000}, async t => {
+        const browser = await chromium.launch({executablePath: process.env.NOTIFYS_CHROMIUM_EXECUTABLE_PATH || undefined});
+        t.after(() => browser.close());
+        const page = await browser.newPage({viewport: {width: 800, height: 500}, reducedMotion: 'reduce', forcedColors, colorScheme});
+        await page.route(`${base}**`, async route => {
+            const name = new URL(route.request().url()).pathname.slice(1);
+            if (!name) {
+                await route.fulfill({contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="/notify.css">'});
+                return;
+            }
+            assert.match(name, /^[\w.-]+\.(js|css)$/);
+            await route.fulfill({contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+                body: await readFile(new URL(`../../dist/${name}`, import.meta.url))});
+        });
+        await page.goto(base);
+        await page.evaluate(async () => { window.notifier = new (await import('/index.js')).Notifier(); });
+        for (const expand of [false, true]) for (const type of ['simple', 'error']) for (const style of ['btn-outline', 'btn-text']) {
+            // Exercise both a directly disabled control and a control that is
+            // disabled by its native fieldset, not just its disabled property.
+            const inherited = expand && type === 'error';
+            await page.evaluate(({expand, type, style, inherited}) => {
+                notifier.removeAll();
+                window.clicks = [];
+                notifier[type]({duration: 0, message: 'Retry pending', expand, renderActions() {
+                    const actions = document.createElement('div');
+                    actions.className = 'notify__actions';
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = style;
+                    button.textContent = 'Retry';
+                    button.addEventListener('click', event => clicks.push(event.isTrusted));
+                    if (inherited) {
+                        const fieldset = document.createElement('fieldset');
+                        fieldset.disabled = true;
+                        fieldset.append(button);
+                        actions.append(fieldset);
+                    } else { button.disabled = true; actions.append(button); }
+                    return actions;
+                }});
+            }, {expand, type, style, inherited});
+            const label = `${forcedColors}/${colorScheme}/${expand}/${type}/${style}`;
+            const button = page.getByRole('button', {name: 'Retry'});
+            const read = () => button.evaluate(element => {
+                const css = getComputedStyle(element);
+                const gray = document.createElement('span');
+                gray.style.color = 'GrayText';
+                document.body.append(gray);
+                const grayColor = getComputedStyle(gray).color;
+                gray.remove();
+                return {disabled: element.matches(':disabled'), cursor: css.cursor, opacity: Number(css.opacity),
+                    color: css.color, grayColor, transform: getComputedStyle(element, '::before').transform};
+            });
+            await page.mouse.move(0, 0);
+            const rest = await read();
+            assert.ok(await button.isDisabled() && rest.disabled, label);
+            assert.equal(rest.cursor, 'not-allowed', label);
+            if (forcedColors === 'active') {
+                assert.equal(rest.color, rest.grayColor, label);
+                assert.equal(rest.opacity, 1, label);
+            } else assert.ok(rest.opacity < 1 && rest.opacity > 0, label);
+            await button.hover();
+            const hovered = await read();
+            assert.deepEqual(hovered, rest, `${label} disabled hover must not appear interactive`);
+            const box = await button.boundingBox();
+            await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+            assert.deepEqual(await page.evaluate(() => clicks), [], label);
+            await button.evaluate(element => element.focus());
+            assert.equal(await button.evaluate(element => element.matches(':focus')), false, label);
+            await page.mouse.move(0, 0);
+            await button.evaluate(element => {
+                element.disabled = false;
+                const fieldset = element.closest('fieldset');
+                if (fieldset) fieldset.disabled = false;
+            });
+            const enabled = await read();
+            assert.ok(await button.isEnabled() && !enabled.disabled, label);
+            assert.equal(enabled.cursor, 'pointer', label);
+            assert.equal(enabled.opacity, 1, label);
+            await button.hover();
+            const enabledHover = await read();
+            if (style === 'btn-outline') assert.ok(enabledHover.opacity < enabled.opacity, label);
+            else assert.notEqual(enabledHover.transform, enabled.transform, label);
+            await button.focus();
+            await button.press('Enter');
+            assert.deepEqual(await page.evaluate(() => clicks), [true], label);
+        }
+        await page.evaluate(() => notifier.destroy());
+        await page.close();
+    });
+}

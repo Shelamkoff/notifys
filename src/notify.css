@@ -204,7 +204,7 @@
     transition: opacity .2s ease;
 }
 
-.notify__actions button.btn-outline:hover {
+.notify__actions button.btn-outline:hover:not(:disabled) {
     opacity: .8;
 }
 
@@ -225,6 +225,12 @@
     border-radius: 6px;
     font-size: .77rem;
     text-decoration: underline;
+}
+
+/* Preserve native disabled semantics and avoid offering a hover action cue. */
+.notify__actions button:is(.btn-outline, .btn-text):disabled {
+    cursor: not-allowed;
+    opacity: .65;
 }
 
 .notify button.btn-close {
@@ -265,7 +271,7 @@
 }
 
 .notify button.btn-close:hover::before,
-.notify__actions button.btn-text:hover::before {
+.notify__actions button.btn-text:hover:not(:disabled)::before {
     transform: scale(1);
 }
 
@@ -357,7 +363,7 @@
 }
 
 /* Keep the small error action label legible during its opacity cue. */
-.notify__error .notify__actions button.btn-outline:hover {
+.notify__error .notify__actions button.btn-outline:hover:not(:disabled) {
     opacity: .9;
 }
 
@@ -448,6 +454,11 @@
 }
 
 @media (forced-colors: active) {
+    .notify__actions button:is(.btn-outline, .btn-text):disabled {
+        /* The native system GrayText already signals unavailability. */
+        opacity: 1;
+    }
+
     .notify .notify__progress {
         /* Retain the countdown against the system canvas in either palette. */
         background-color: CanvasText;
