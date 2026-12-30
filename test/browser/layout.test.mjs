@@ -575,3 +575,106 @@ for (const width of [320, 375, 800]) {
         }
     });
 }
+
+
+for (const width of [320, 375, 500]) {
+    test(`native select actions do not cover the close control at ${width}px`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
+        await page.setViewportSize({width, height: 650});
+        for (const fontSize of [16, 32]) for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) {
+            for (const mode of ['natural', 'authored', 'mixed']) {
+                await page.evaluate(({fontSize, direction, expand, mode}) => {
+                    document.documentElement.style.fontSize = fontSize + 'px';
+                    document.documentElement.dir = direction;
+                    notifier.removeAll();
+                    window.actions = [];
+                    const item = notifier.warning({
+                        title: 'Pending changes', message: 'Please review the changes.', duration: 0, expand,
+                        renderActions() {
+                            const group = document.createElement('div');
+                            group.className = 'notify__actions';
+                            const select = document.createElement('select');
+                            select.setAttribute('aria-label', 'Retry delay');
+                            if (mode === 'authored') select.style.width = '96px';
+                            for (const label of ['Retry in one minute', 'Retry in five minutes']) {
+                                const option = document.createElement('option');
+                                option.textContent = label;
+                                select.append(option);
+                            }
+                            select.addEventListener('change', event => window.actions.push([select.value, event.isTrusted]));
+                            group.append(select);
+                            if (mode === 'mixed') {
+                                const button = document.createElement('button');
+                                button.type = 'button';
+                                button.className = 'btn-outline';
+                                button.textContent = 'Retry';
+                                button.addEventListener('click', event => window.actions.push(['Retry', event.isTrusted]));
+                                group.append(button);
+                            }
+                            return group;
+                        },
+                    });
+                    item.onRemoved = () => window.actions.push(['removed']);
+                }, {fontSize, direction, expand, mode});
+                const receipt = await page.locator('.notify').evaluate((element, direction) => {
+                    const card = element.getBoundingClientRect();
+                    const select = element.querySelector('select');
+                    const close = element.querySelector('.btn-close');
+                    const group = element.querySelector('.notify__actions').getBoundingClientRect();
+                    const selectRect = select.getBoundingClientRect();
+                    const closeRect = close.getBoundingClientRect();
+                    const within = (inner, outer) => inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
+                    const hit = (target, x, y) => target.contains(document.elementFromPoint(x, y));
+                    const x = direction === 'rtl' ? selectRect.x + 10 : selectRect.right - 10;
+                    const y = selectRect.y + selectRect.height / 2;
+                    const centerX = selectRect.x + selectRect.width / 2;
+                    const closeX = closeRect.x + closeRect.width / 2;
+                    const closeY = closeRect.y + closeRect.height / 2;
+                    const controlOverlap = Math.max(0, Math.min(selectRect.right, closeRect.right) -
+                        Math.max(selectRect.left, closeRect.left)) *
+                        Math.max(0, Math.min(selectRect.bottom, closeRect.bottom) - Math.max(selectRect.top, closeRect.top));
+                    const measure = select.cloneNode(true);
+                    measure.style.position = 'absolute';
+                    measure.style.visibility = 'hidden';
+                    document.body.append(measure);
+                    const intrinsic = measure.getBoundingClientRect().width;
+                    measure.remove();
+                    return {x, y, closeX, closeY, selectWidth: selectRect.width, intrinsic,
+                        contained: within(selectRect, card) && within(selectRect, group) && within(closeRect, card),
+                        hit: hit(select, x, y) && hit(select, centerX, y), closeHit: hit(close, closeX, closeY),
+                        controlOverlap, overflow: element.scrollWidth - element.clientWidth,
+                        message: element.querySelector('.notify__message').textContent,
+                        options: [...select.options].map(option => option.textContent),
+                        authored: select.style.width};
+                }, direction);
+                const label = JSON.stringify({width, fontSize, direction, expand, mode, receipt});
+                assert.equal(receipt.message, 'Please review the changes.', label);
+                assert.deepEqual(receipt.options, ['Retry in one minute', 'Retry in five minutes'], label);
+                assert.equal(receipt.authored, mode === 'authored' ? '96px' : '', label);
+                assert.ok(receipt.contained && receipt.hit && receipt.closeHit && receipt.overflow <= 1, label);
+                assert.ok(receipt.controlOverlap <= .5 && receipt.selectWidth > 20, label);
+                assert.ok(receipt.selectWidth <= receipt.intrinsic + .5, label);
+                if ((width === 500 || expand) && mode !== 'mixed') {
+                    assert.ok(Math.abs(receipt.selectWidth - receipt.intrinsic) <= .5, label);
+                }
+                // Use a real pointer on the native dropdown arrow, then choose
+                // an option with the keyboard. An overlap must never dismiss
+                // the notification in place of interacting with the select.
+                await page.mouse.click(receipt.x, receipt.y);
+                assert.equal(await page.evaluate(() => notifier.firstNotify !== null), true, label);
+                await page.keyboard.press('ArrowDown');
+                await page.keyboard.press('Enter');
+                const expected = [['Retry in five minutes', true]];
+                assert.deepEqual(await page.evaluate(() => window.actions), expected, label);
+                if (mode === 'mixed') {
+                    await page.getByRole('button', {name: 'Retry', exact: true}).click();
+                    expected.push(['Retry', true]);
+                }
+                await page.mouse.click(receipt.closeX, receipt.closeY);
+                expected.push(['removed']);
+                assert.deepEqual(await page.evaluate(() => window.actions), expected, label);
+                assert.equal(await page.evaluate(() => notifier.firstNotify), null, label);
+            }
+        }
+    });
+}

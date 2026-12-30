@@ -177,6 +177,15 @@
     grid-column: 4;
 }
 
+/* Native selects have an intrinsic option width. Keep a direct select and
+   its action group within the assigned grid column rather than covering
+   the adjacent close button. Unconstrained and expanded layouts are unchanged. */
+.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> select),
+.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> select) > select {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
 .notify__expanded .notify__actions button.btn-outline,
 .notify__expanded .notify__actions button.btn-text {
     overflow-wrap: anywhere;
