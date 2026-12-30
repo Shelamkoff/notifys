@@ -262,3 +262,70 @@ for (const [forcedColors, colorScheme] of [['none', 'light'], ['active', 'light'
         await page.close();
     });
 }
+
+for (const expand of [false, true]) {
+    test(`trusted HTML links have readable native link semantics (${expand ? 'expanded' : 'simple'})`, {timeout: 30000}, async t => {
+        const browser = await chromium.launch({executablePath: process.env.NOTIFYS_CHROMIUM_EXECUTABLE_PATH || undefined});
+        t.after(() => browser.close());
+        const failures = [];
+        let minimum = Infinity;
+        for (const [forcedColors, colorScheme] of [['none', 'dark'], ['active', 'light'], ['active', 'dark']]) {
+            const page = await browser.newPage({viewport: {width: 600, height: 400}, forcedColors, colorScheme});
+            try {
+                await page.route(`${base}**`, async route => {
+                    const name = new URL(route.request().url()).pathname.slice(1);
+                    if (!name) {
+                        await route.fulfill({contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="/notify.css"><a id="outside" href="#host">Host link</a><div id="destination"></div>'});
+                        return;
+                    }
+                    assert.match(name, /^[\w.-]+\.(js|css)$/);
+                    await route.fulfill({contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+                        body: await readFile(new URL(`../../dist/${name}`, import.meta.url))});
+                });
+                await page.goto(base);
+                await page.evaluate(async () => { window.notifier = new (await import('/index.js')).Notifier(); });
+                const outside = await page.locator('#outside').evaluate(link => getComputedStyle(link).color);
+                for (const type of Object.keys(colors)) {
+                    const label = `${forcedColors}/${colorScheme}/${type}`;
+                    await page.evaluate(({type, expand}) => {
+                        notifier.removeAll();
+                        notifier[type]({duration: 0, expand, allowHtml: true,
+                            message: 'Read <a href="#destination">details</a> or <a href="#custom" style="color: #fff">custom link</a> <a>plain text</a>'});
+                    }, {type, expand});
+                    const link = page.getByRole('link', {name: 'details', exact: true});
+                    const result = await link.evaluate(element => {
+                        const style = getComputedStyle(element), card = getComputedStyle(element.closest('.notify'));
+                        const rgb = color => color.match(/\d+/g).slice(0, 3).map(Number);
+                        const luminance = color => rgb(color).map(channel => channel / 255)
+                            .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+                            .reduce((sum, value, i) => sum + value * [.2126, .7152, .0722][i], 0);
+                        const [dark, light] = [luminance(style.color), luminance(card.backgroundColor)].sort((a, b) => a - b);
+                        return {ratio: (light + .05) / (dark + .05), foreground: style.color,
+                            background: card.backgroundColor, decoration: style.textDecorationLine,
+                            plain: getComputedStyle(element.parentElement.querySelector('a:not([href])')).color,
+                            parent: getComputedStyle(element.parentElement).color,
+                            custom: getComputedStyle(element.parentElement.querySelector('a[href="#custom"]')).color};
+                    });
+                    minimum = Math.min(minimum, result.ratio);
+                    if (result.ratio < 4.5) failures.push({label, ...result});
+                    assert.equal(result.decoration, 'underline', label);
+                    assert.equal(result.plain, result.parent, label);
+                    if (forcedColors === 'none') assert.equal(result.custom, 'rgb(255, 255, 255)', label);
+                    await page.locator('#outside').focus();
+                    await page.keyboard.press('Tab');
+                    // The expanded header's close control precedes the message.
+                    if (expand) await page.keyboard.press('Tab');
+                    assert.equal(await link.evaluate(element => element.matches(':focus-visible')), true, label);
+                    await page.keyboard.press('Enter');
+                    assert.equal(await page.evaluate(() => location.hash), '#destination', label);
+                    // A local history replacement avoids repeated same-hash activation.
+                    await page.evaluate(() => history.replaceState(null, '', location.pathname));
+                }
+                assert.equal(await page.locator('#outside').evaluate(link => getComputedStyle(link).color), outside);
+                await page.evaluate(() => notifier.destroy());
+            } finally { await page.close(); }
+        }
+        assert.deepEqual(failures, [], 'ordinary message link text must be readable against the actual card background');
+        console.log(`Minimum message-link contrast (${expand ? 'expanded' : 'simple'}): ${minimum.toFixed(3)}`);
+    });
+}

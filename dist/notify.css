@@ -109,6 +109,11 @@
     overflow-wrap: anywhere;
 }
 
+/* Keep native underlined message links readable against the toast palette. */
+.notify__message :where(a:any-link) {
+    color: inherit;
+}
+
 /* Constrain intrinsic message graphics without overriding their authored height. */
 .notify__message :is(img, svg) {
     max-inline-size: 100%;
