@@ -956,12 +956,12 @@
       document.querySelectorAll('[data-type]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.type === type.value)));
     }
 
-    function showNotification() {
+    function showNotification(notificationType = type.value, options = getOptions()) {
       notifier.setPosition(position.value);
-      notifier[type.value](getOptions());
+      notifier[notificationType](options);
     }
 
-    $('show').addEventListener('click', showNotification);
+    $('show').addEventListener('click', () => showNotification());
     $('clear').addEventListener('click', () => notifier.removeAll());
     position.addEventListener('change', () => { notifier.setPosition(position.value); syncPreview(); });
 
@@ -978,8 +978,11 @@
       button.addEventListener('click', () => {
         type.value = button.dataset.type;
         syncPreview();
+        // Preserve the example chosen by this activation across the scroll delay.
+        const selection = type.value;
+        const options = getOptions();
         document.querySelector('#demo').scrollIntoView({behavior: 'smooth', block: 'center'});
-        window.setTimeout(showNotification, 320);
+        window.setTimeout(() => showNotification(selection, options), 320);
       });
     });
 

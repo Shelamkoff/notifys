@@ -63,3 +63,41 @@ test('copy feedback keeps the latest confirmation and restores each button’s o
     await page.clock.runFor(600);
     assert.equal(await code.innerText(), 'Copy code');
 });
+
+test('rapid type-card activations preview the options chosen at each activation', async t => {
+    const page = await openPlayground(t);
+    await page.clock.install({time: new Date('2025-01-01T10:00:00Z')});
+    await page.clock.pauseAt(new Date('2025-01-01T10:00:01Z'));
+    await page.evaluate(() => {
+        const input = document.querySelector('#message');
+        document.querySelector('#duration').value = '0';
+        const choose = (type, message) => {
+            input.value = message;
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+            document.querySelector(`[data-type="${type}"]`).click();
+        };
+        choose('warning', 'First card');
+        choose('error', 'Second card');
+        // Editing after activation must not change either pending example.
+        input.value = 'Current editor';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    await page.clock.runFor(321);
+    const notifications = () => page.locator('#stage .notify').evaluateAll(elements =>
+        elements.filter(element => element.querySelector('.notify__message').textContent !== 'notifys demo is ready.').map(element => ({
+            type: element.classList.contains('notify__warning') ? 'warning' :
+                element.classList.contains('notify__error') ? 'error' : 'other',
+            message: element.querySelector('.notify__message').textContent,
+        })));
+    assert.deepEqual(await notifications(), [
+        {type: 'warning', message: 'First card'},
+        {type: 'error', message: 'Second card'},
+    ]);
+    // The undelayed Show action still uses the current editor.
+    await page.locator('#show').evaluate(button => button.click());
+    assert.deepEqual(await notifications(), [
+        {type: 'warning', message: 'First card'},
+        {type: 'error', message: 'Second card'},
+        {type: 'error', message: 'Current editor'},
+    ]);
+});
