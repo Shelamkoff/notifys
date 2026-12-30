@@ -618,3 +618,97 @@ test('native focusout redirects an intended internal transfer to its actual dest
     assert.deepEqual(errors, []);
     assert.equal(await page.locator('.notify__container').count(), 0);
 });
+
+test('touch compatibility mouse events do not suspend dismissal; real hover and focus still do', async t => {
+    const page = await browser.newPage({viewport: {width: 360, height: 640}, hasTouch: true, isMobile: true});
+    t.after(() => page.close());
+    await page.clock.install({time: new Date('2026-01-01T00:00:00Z')});
+    await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+    await page.route(`${base}**`, async route => {
+        const name = new URL(route.request().url()).pathname.slice(1);
+        if (!name) {
+            await route.fulfill({contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/notify.css"><button id="outside">Outside</button>'});
+            return;
+        }
+        assert.match(name, /^[\w.-]+\.(js|css)$/);
+        await route.fulfill({
+            contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+            body: await readFile(new URL(`../../dist/${name}`, import.meta.url)),
+        });
+    });
+    await page.goto(base);
+    await page.evaluate(async () => {
+        const {Notifier} = await import('/index.js');
+        window.notifier = new Notifier();
+        window.make = (message, action = false) => {
+            window.events = [];
+            window.removed = 0;
+            window.item = notifier.simple({message, duration: 1000, ...(action ? {renderActions() {
+                const button = document.createElement('button');
+                button.textContent = 'Reply';
+                return button;
+            }} : {})});
+            item.onRemoved = () => window.removed++;
+            for (const type of ['pointerenter', 'pointerleave', 'mouseenter', 'mouseleave']) {
+                item.element.addEventListener(type, event => events.push({type, trusted: event.isTrusted, pointerType: event.pointerType ?? null}));
+            }
+        };
+    });
+    const read = () => page.evaluate(() => ({
+        queued: notifier.firstNotify === item,
+        focused: item.element?.contains(document.activeElement) ?? false,
+        progress: item.element && getComputedStyle(item.element.querySelector('.notify__progress')).animationPlayState,
+        removed, events,
+    }));
+    const point = async () => {
+        const box = await page.locator('.notify__message').boundingBox();
+        return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+    };
+    await page.evaluate(() => make('Tap'));
+    await page.clock.runFor(100);
+    const tap = await point();
+    await page.touchscreen.tap(tap.x, tap.y);
+    const tapped = await read();
+    assert.equal(tapped.focused, false);
+    assert.ok(tapped.events.some(event => event.trusted && event.pointerType === 'touch' && event.type === 'pointerleave'), tapped);
+    // Chromium emits a real compatibility mouseenter even after touch left.
+    assert.ok(tapped.events.some(event => event.trusted && event.type === 'mouseenter'), tapped);
+    assert.equal(tapped.progress, 'running', tapped);
+    await page.clock.runFor(901);
+    assert.equal((await read()).queued, false);
+    assert.equal((await read()).removed, 1);
+
+    await page.mouse.move(359, 639);
+    await page.evaluate(() => make('Hover'));
+    await page.clock.runFor(100);
+    const hover = await point();
+    await page.mouse.move(hover.x, hover.y);
+    const hovered = await read();
+    assert.ok(hovered.events.some(event => event.trusted && event.pointerType === 'mouse' && event.type === 'pointerenter'), hovered);
+    assert.equal(hovered.progress, 'paused');
+    await page.clock.runFor(1200);
+    assert.equal((await read()).queued, true);
+    await page.mouse.move(359, 639);
+    assert.equal((await read()).progress, 'running');
+    await page.clock.runFor(850);
+    assert.equal((await read()).queued, true);
+    await page.clock.runFor(100);
+    assert.equal((await read()).queued, false);
+    assert.equal((await read()).removed, 1);
+
+    await page.evaluate(() => make('Tap and focus', true));
+    await page.clock.runFor(100);
+    const message = await point();
+    await page.touchscreen.tap(message.x, message.y);
+    await page.getByRole('button', {name: 'Reply'}).focus();
+    assert.equal((await read()).progress, 'paused');
+    await page.clock.runFor(1200);
+    assert.equal((await read()).queued, true);
+    await page.locator('#outside').focus();
+    assert.equal((await read()).focused, false);
+    assert.equal((await read()).progress, 'running');
+    await page.clock.runFor(901);
+    assert.equal((await read()).queued, false);
+    assert.equal((await read()).removed, 1);
+    await page.evaluate(() => notifier.destroy());
+});

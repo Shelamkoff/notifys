@@ -311,14 +311,39 @@ export class Notification {
             }
         };
         if (this._options.pauseOnHover) {
-            element.addEventListener('mouseenter', () => {
-                hovered = true;
-                updatePause();
-            });
-            element.addEventListener('mouseleave', () => {
-                hovered = false;
-                updatePause();
-            });
+            const pointerEvents = typeof (element.ownerDocument?.defaultView?.PointerEvent ?? window.PointerEvent) === 'function';
+            if (pointerEvents) {
+                // Touch taps can synthesize mouseenter without a later
+                // mouseleave. Only real non-touch pointers own hover pauses.
+                const pointers = new Set();
+                element.addEventListener('pointerenter', event => {
+                    if (event.pointerType === 'touch')
+                        return;
+                    pointers.add(event.pointerId);
+                    hovered = pointers.size > 0;
+                    updatePause();
+                });
+                const leave = (event) => {
+                    if (event.pointerType === 'touch')
+                        return;
+                    pointers.delete(event.pointerId);
+                    hovered = pointers.size > 0;
+                    updatePause();
+                };
+                element.addEventListener('pointerleave', leave);
+                element.addEventListener('pointercancel', leave);
+            }
+            else {
+                // Keep mouse-hover behavior for browsers without PointerEvent.
+                element.addEventListener('mouseenter', () => {
+                    hovered = true;
+                    updatePause();
+                });
+                element.addEventListener('mouseleave', () => {
+                    hovered = false;
+                    updatePause();
+                });
+            }
         }
         // A custom action can stop focus events from bubbling. Observe
         // actual focus on this notification before descendant handlers run.

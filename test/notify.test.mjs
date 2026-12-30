@@ -2147,3 +2147,43 @@ test('bound removal callbacks preserve their owner without requiring a notificat
     assert.equal(notifier.firstNotify, null);
     assert.equal(item.element, undefined);
 });
+
+test('touch compatibility events cannot own a hover pause; each non-touch pointer releases its own pause', t => {
+    t.mock.timers.enable();
+    t.mock.method(performance, 'now', () => Date.now());
+    const previous = globalThis.PointerEvent;
+    globalThis.PointerEvent = class {};
+    const notifier = new Notifier();
+    try {
+        const item = notifier.simple({message: 'Hybrid pointer input', duration: 40});
+        const element = item.element;
+        const progress = findByClass(element, 'notify__progress');
+        const pointer = (type, pointerType, pointerId) => element.dispatchEvent({type, pointerType, pointerId});
+        t.mock.timers.tick(10);
+        pointer('pointerenter', 'touch', 3);
+        pointer('pointerleave', 'touch', 3);
+        element.dispatchEvent({type: 'mouseenter'});
+        assert.equal(progress.style.animationPlayState, 'running');
+
+        t.mock.timers.tick(5);
+        pointer('pointerenter', 'mouse', 1);
+        pointer('pointerenter', 'pen', 2);
+        assert.equal(progress.style.animationPlayState, 'paused');
+        pointer('pointerleave', 'mouse', 1);
+        pointer('pointerenter', 'touch', 3);
+        pointer('pointerleave', 'touch', 3);
+        t.mock.timers.tick(60);
+        assert.equal(notifier.firstNotify, item);
+        assert.equal(progress.style.animationPlayState, 'paused');
+        pointer('pointercancel', 'pen', 2);
+        assert.equal(progress.style.animationPlayState, 'running');
+        t.mock.timers.tick(24);
+        assert.equal(notifier.firstNotify, item);
+        t.mock.timers.tick(1);
+        assert.equal(notifier.firstNotify, null);
+    } finally {
+        notifier.destroy();
+        if (previous === undefined) delete globalThis.PointerEvent;
+        else globalThis.PointerEvent = previous;
+    }
+});
