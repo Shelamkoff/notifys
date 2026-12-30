@@ -1003,7 +1003,8 @@
         // Preserve the example chosen by this activation across the scroll delay.
         const selection = type.value;
         const options = getOptions();
-        document.querySelector('#demo').scrollIntoView({behavior: 'smooth', block: 'center'});
+        // Let the page's scroll-behavior and reduced-motion media query determine motion.
+        document.querySelector('#demo').scrollIntoView({block: 'center'});
         schedulePreview(() => showNotification(selection, options), 320);
       });
     });

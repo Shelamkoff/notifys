@@ -186,3 +186,35 @@ test('generated examples include the optional animation stylesheet only when an 
         await page.getByRole('button', {name: 'Demo', exact: true}).click();
     }
 });
+
+test('type-card scrolling follows the current reduced-motion preference', async t => {
+    const page = await openPlayground(t);
+    await page.setViewportSize({width: 800, height: 450});
+    const card = page.locator('[data-type="warning"]');
+    for (const reducedMotion of ['reduce', 'no-preference']) {
+        await page.emulateMedia({reducedMotion});
+        await card.scrollIntoViewIfNeeded();
+        const target = await page.evaluate(() => {
+            // Measure the exact native centered destination, including the
+            // page's scroll margins, then return to the visible type card.
+            const previous = scrollY;
+            document.querySelector('#demo').scrollIntoView({behavior: 'instant', block: 'center'});
+            const destination = scrollY;
+            window.scrollTo({top: previous, behavior: 'instant'});
+            const card = document.querySelector('[data-type="warning"]');
+            card.addEventListener('click', event => { window.scrollSample = {trusted: event.isTrusted, before: scrollY}; }, {capture: true, once: true});
+            card.addEventListener('click', () => { window.scrollSample.after = scrollY; }, {once: true});
+            return destination;
+        });
+        await card.click();
+        const sample = await page.evaluate(() => window.scrollSample);
+        assert.equal(sample.trusted, true);
+        assert.ok(Math.abs(sample.before - target) > 100, 'the clicked card must be far from the centered destination');
+        if (reducedMotion === 'reduce') {
+            assert.ok(Math.abs(sample.after - target) <= 1, `reduced motion should arrive immediately: ${JSON.stringify({sample, target})}`);
+        } else {
+            assert.ok(Math.abs(sample.after - target) > 100, 'ordinary smooth scrolling should not jump immediately');
+            await page.waitForFunction(destination => Math.abs(scrollY - destination) <= 1, target);
+        }
+    }
+});
