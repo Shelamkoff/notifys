@@ -426,12 +426,17 @@ test('initial progress alignment is optional and cannot retire newer mounts or o
             const owner = new Notifier('top-right');
             const successor = new Notifier('bottom-left');
             let retiredAnimation, replacement, readCount = 0;
-            const item = owner.simple({message: scenario, duration: 1200, pauseOnHover: false, classes: scenario,
+            const create = () => owner.simple({message: scenario, duration: 1200, pauseOnHover: false, classes: scenario,
                 renderActions() {
                     const action = document.createElement('progress-mount-action');
                     action.onMount = bar => {
                         if (scenario === 'missing-api') bar.getAnimations = undefined;
-                        if (scenario === 'throwing-api') Object.defineProperty(bar, 'getAnimations', {get() { throw Error('unavailable animation API'); }});
+                        if (scenario === 'throwing-api') Object.defineProperty(bar, 'getAnimations', {get() {
+                            // Mounting can do work after the dismissal timer is armed.
+                            const until = performance.now() + 180;
+                            while (performance.now() < until) { /* ordinary synchronous host work */ }
+                            throw Error('unavailable animation API');
+                        }});
                         if (scenario === 'reentrant-destroy') {
                             const read = bar.getAnimations.bind(bar);
                             bar.getAnimations = () => {
@@ -447,6 +452,20 @@ test('initial progress alignment is optional and cannot retire newer mounts or o
                     return action;
                 },
             });
+            let armedAt;
+            const observeTimer = () => {
+                // In these two cases creation arms just the lifetime timer. Observe
+                // its native registration, not the later return from mounting.
+                const schedule = window.setTimeout;
+                try {
+                    window.setTimeout = function (...args) {
+                        armedAt ??= performance.now();
+                        return Reflect.apply(schedule, this, args);
+                    };
+                    return create();
+                } finally { window.setTimeout = schedule; }
+            };
+            const item = scenario === 'missing-api' || scenario === 'throwing-api' ? observeTimer() : create();
             const bar = item.element?.querySelector('.notify__progress');
             const result = {scenario, active: owner.firstNotify === item, connected: Boolean(item.element?.isConnected), readCount};
             if (scenario.startsWith('host-')) {
@@ -460,10 +479,9 @@ test('initial progress alignment is optional and cannot retire newer mounts or o
                 result.retired = retiredAnimation?.playState === 'idle' && retiredAnimation.startTime === null;
                 result.replacement = successor.firstNotify === replacement && replacement?.element?.isConnected;
             } else {
-                const start = performance.now();
-                await new Promise(resolve => { item.onRemoved = resolve; });
+                const removedAt = await new Promise(resolve => { item.onRemoved = () => resolve(performance.now()); });
                 result.removed = owner.firstNotify === null && item.element === undefined;
-                result.elapsed = performance.now() - start;
+                result.elapsed = removedAt - armedAt;
             }
             results.push(result);
             owner.destroy();
