@@ -359,29 +359,29 @@ test('simple standard action groups also retain the close control without an ico
     }
 });
 
-test('notification content keeps inline spacing and close alignment in both document directions', {timeout: 30000}, async t => {
-    const page = await mount(t, {width: 320, position: 'top-center', expand: false, count: 0});
-    const sample = card => card.evaluate(element => {
-        const box = element.getBoundingClientRect();
-        const style = getComputedStyle(element);
-        const rtl = style.direction === 'rtl';
-        const icon = element.querySelector('.notify__icon__wrapper').getBoundingClientRect();
-        const message = element.querySelector('.notify__message').getBoundingClientRect();
-        const title = element.querySelector('.notify__title')?.getBoundingClientRect();
-        const text = title ?? message;
-        const close = element.querySelector('.btn-close').getBoundingClientRect();
-        const actions = [...element.querySelectorAll('.notify__actions button')].map(button => button.getBoundingClientRect());
-        return {
-            rtl, gap: rtl ? icon.left - text.right : text.left - icon.right,
-            bodyOffset: title ? (rtl ? title.right - message.right : message.left - title.left) : 0,
-            closeInset: rtl ? close.left - box.left : box.right - close.right,
-            expectedCloseInset: rtl ? parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)
-                : parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth),
-            actionGap: actions.length === 2 && Math.abs(actions[0].top - actions[1].top) < 1
-                ? (rtl ? actions[0].left - actions[1].right : actions[1].left - actions[0].right) : null,
-        };
-    });
-    for (const width of [320, 375, 500, 800]) {
+for (const width of [320, 375, 500, 800]) {
+    test(`notification content keeps inline spacing and close alignment in both document directions (${width}px)`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
+        const sample = card => card.evaluate(element => {
+            const box = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            const rtl = style.direction === 'rtl';
+            const icon = element.querySelector('.notify__icon__wrapper').getBoundingClientRect();
+            const message = element.querySelector('.notify__message').getBoundingClientRect();
+            const title = element.querySelector('.notify__title')?.getBoundingClientRect();
+            const text = title ?? message;
+            const close = element.querySelector('.btn-close').getBoundingClientRect();
+            const actions = [...element.querySelectorAll('.notify__actions button')].map(button => button.getBoundingClientRect());
+            return {
+                rtl, gap: rtl ? icon.left - text.right : text.left - icon.right,
+                bodyOffset: title ? (rtl ? title.right - message.right : message.left - title.left) : 0,
+                closeInset: rtl ? close.left - box.left : box.right - close.right,
+                expectedCloseInset: rtl ? parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)
+                    : parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth),
+                actionGap: actions.length === 2 && Math.abs(actions[0].top - actions[1].top) < 1
+                    ? (rtl ? actions[0].left - actions[1].right : actions[1].left - actions[0].right) : null,
+            };
+        });
         await page.setViewportSize({width, height: 380});
         for (const direction of ['ltr', 'rtl']) {
             for (const expand of [false, true]) for (const actions of [false, true]) {
@@ -426,8 +426,8 @@ test('notification content keeps inline spacing and close alignment in both docu
                 assert.equal(await page.evaluate(() => notifier.firstNotify), null);
             }
         }
-    }
-});
+    });
+}
 
 for (const width of [320, 375, 500]) {
     test(`preformatted trusted message text wraps without displacing standard controls (${width}px)`, {timeout: 30000}, async t => {
