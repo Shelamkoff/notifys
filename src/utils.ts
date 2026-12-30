@@ -79,13 +79,39 @@ function parseCssTime(value: string): number {
     return 0;
 }
 
+// CSSOM can serialize commas inside a keyframe name as escapes or quotes.
+// Only unescaped commas outside quotes separate the parallel timing lists.
+function splitAnimationNames(value: string): string[] {
+    const names: string[] = [];
+    let start = 0;
+    let quote: '"' | "'" | undefined;
+    for (let index = 0; index < value.length; index++) {
+        const character = value[index];
+        if (character === '\\') {
+            index++;
+            continue;
+        }
+        if (quote) {
+            if (character === quote) quote = undefined;
+            continue;
+        }
+        if (character === '"' || character === "'") quote = character;
+        else if (character === ',') {
+            names.push(value.slice(start, index).trim());
+            start = index + 1;
+        }
+    }
+    names.push(value.slice(start).trim());
+    return names;
+}
+
 export function maximumAnimationTime(element: HTMLElement): number {
     if (typeof getComputedStyle !== 'function') return 0;
 
     const style = getComputedStyle(element);
     if (style.animationName === 'none') return 0;
 
-    const names = style.animationName.split(',');
+    const names = splitAnimationNames(style.animationName);
     const durations = style.animationDuration.split(',').map(parseCssTime);
     const delays = style.animationDelay.split(',').map(parseCssTime);
     const iterations = style.animationIterationCount.split(',').map(value => {
@@ -96,7 +122,7 @@ export function maximumAnimationTime(element: HTMLElement): number {
     let max = 0;
 
     for (const [index, name] of names.entries()) {
-        if (name.trim() === 'none') continue;
+        if (name === 'none') continue;
         const duration = durations[index % durations.length] ?? 0;
         const delay = delays[index % delays.length] ?? 0;
         const count = iterations[index % iterations.length] ?? 1;

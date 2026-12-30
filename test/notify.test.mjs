@@ -348,6 +348,23 @@ test('exit cleanup waits for all finite animation iterations', t => {
     notifier.destroy();
 });
 
+for (const name of [String.raw`first\,custom`, '"first,custom"', "'first,custom'", String.raw`first\\\,custom`, String.raw`first\\`]) {
+    test(`exit timing keeps CSSOM name list positions (${name})`, t => {
+        t.mock.timers.enable();
+        computedAnimationName = `${name}, none, last-exit`;
+        computedAnimationDuration = '100ms, 50ms, 1000ms';
+        const notifier = new Notifier();
+        try {
+            const item = notifier.simple({message: 'Compound exit', duration: 0, disappearAnimation: 'compound'});
+            notifier.remove(item);
+            t.mock.timers.tick(1000);
+            assert.equal(notifier.firstNotify, item, 'the longest listed animation still owns the exit');
+            t.mock.timers.tick(50);
+            assert.equal(notifier.firstNotify, null);
+        } finally { notifier.destroy(); }
+    });
+}
+
 test('a configured CSS duration without an animation does not prolong removal', async () => {
     computedAnimationName = 'none';
     computedAnimationDuration = '10s';

@@ -93,3 +93,63 @@ test('a live reduced-motion change completes a suppressed closing animation with
     }
     assert.deepEqual(errors, []);
 });
+
+test('escaped CSS animation names preserve exit timing list positions', {timeout: 30000}, async t => {
+    const browser = await chromium.launch({executablePath: process.env.NOTIFYS_CHROMIUM_EXECUTABLE_PATH || undefined});
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.route(`${base}**`, async route => {
+        const name = new URL(route.request().url()).pathname.slice(1);
+        if (!name) {
+            await route.fulfill({contentType: 'text/html', body: `<!doctype html>
+                <link rel="stylesheet" href="/notify.css"><style>
+                @keyframes "first,custom" { from {opacity:1} to {opacity:.5} }
+                @keyframes other-exit { from {transform:translateX(0)} to {transform:translateX(10px)} }
+                .animate__long-compound { animation-name:"first,custom",none,other-exit; animation-duration:100ms,50ms,1000ms; }
+                .animate__short-compound { animation-name:"first,custom",none,other-exit; animation-duration:100ms,10000ms,200ms; }
+                </style>`});
+            return;
+        }
+        assert.match(name, /^[\w.-]+\.(js|css)$/);
+        await route.fulfill({contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+            body: await readFile(new URL(`../../dist/${name}`, import.meta.url))});
+    });
+    await page.clock.install({time: new Date('2025-01-01T10:00:00Z')});
+    await page.clock.pauseAt(new Date('2025-01-01T10:01:00Z'));
+    await page.goto(base);
+    for (const expand of [false, true]) {
+        for (const [animation, duration] of [['long-compound', 1000], ['short-compound', 200]]) {
+            const native = await page.evaluate(async ({expand, animation}) => {
+                const {Notifier} = await import('/index.js');
+                window.notifier = new Notifier();
+                window.item = notifier.simple({message: 'Compound exit', expand, duration: 0, disappearAnimation: animation});
+                window.sentinel = notifier.simple({message: 'Remaining', duration: 0});
+                window.original = item.element;
+                window.removals = 0;
+                item.onRemoved = () => removals++;
+                notifier.remove(item);
+                return {
+                    cssName: getComputedStyle(original).animationName,
+                    timings: original.getAnimations().map(a => [a.animationName, a.effect.getComputedTiming().endTime]),
+                    queued: notifier.firstNotify === item && notifier.lastNotify === sentinel,
+                };
+            }, {expand, animation});
+            assert.equal(native.queued, true);
+            assert.deepEqual(native.timings, [['first,custom', 100], ['other-exit', duration]]);
+            // Actual CSSOM serializes the comma inside the first name as an
+            // escape; it is not a separator for the timing declaration lists.
+            assert.match(native.cssName, /first\\,custom/);
+            const read = () => page.evaluate(() => ({
+                closing: original.isConnected && notifier.firstNotify === item,
+                remaining: sentinel.element.isConnected && notifier.lastNotify === sentinel,
+                removed: !original.isConnected && item.element === undefined && notifier.firstNotify === sentinel,
+                removals,
+            }));
+            await page.clock.runFor(duration - 1);
+            assert.deepEqual(await read(), {closing: true, remaining: true, removed: false, removals: 0}, `${expand} ${animation} before longest native duration`);
+            await page.clock.runFor(101);
+            assert.deepEqual(await read(), {closing: false, remaining: true, removed: true, removals: 1}, `${expand} ${animation} after longest native duration plus fallback`);
+            await page.evaluate(() => notifier.destroy());
+        }
+    }
+});
