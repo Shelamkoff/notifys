@@ -950,3 +950,81 @@ for (const width of [320, 500]) {
         }
     });
 }
+
+for (const width of [320, 500]) {
+    test(`multiline reply actions retain their editable area and adjacent controls (${width}px)`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
+        await page.setViewportSize({width, height: 650});
+        const failures = [];
+        for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const mode of ['default', 'wide', 'very-wide', 'compact']) {
+            await page.evaluate(({direction, expand, mode}) => {
+                document.documentElement.dir = direction;
+                notifier.removeAll();
+                window.actions = [];
+                const item = notifier.warning({title: 'Pending reply', message: 'Reply now', duration: 0, expand, renderActions() {
+                    const group = document.createElement('div');
+                    group.className = 'notify__actions';
+                    const textarea = document.createElement('textarea');
+                    textarea.rows = 2;
+                    if (mode === 'wide' || mode === 'very-wide') textarea.cols = mode === 'wide' ? 40 : 80;
+                    if (mode === 'compact') {
+                        textarea.style.boxSizing = 'border-box';
+                        textarea.style.width = '68px';
+                    }
+                    textarea.setAttribute('aria-label', 'Reply');
+                    const send = document.createElement('button');
+                    send.type = 'button';
+                    send.className = 'btn-outline';
+                    send.textContent = 'Send';
+                    send.addEventListener('click', event => window.actions.push({trusted: event.isTrusted, text: textarea.value}));
+                    group.append(textarea, send);
+                    return group;
+                }});
+                item.onRemoved = () => window.actions.push('removed');
+            }, {direction, expand, mode});
+            const card = page.locator('.notify');
+            const textarea = card.getByRole('textbox', {name: 'Reply'});
+            const receipt = await card.evaluate(element => {
+                const bounds = element.getBoundingClientRect();
+                const field = element.querySelector('textarea');
+                const rect = field.getBoundingClientRect();
+                const group = field.parentElement.getBoundingClientRect();
+                const within = (inner, outer) => inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
+                const center = button => {
+                    const rect = button.getBoundingClientRect();
+                    const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+                    return {x, y, contained: within(rect, bounds), hit: button.contains(document.elementFromPoint(x, y))};
+                };
+                const y = rect.top + rect.height / 2;
+                const edges = [rect.left + 5, rect.right - 5];
+                return {width: rect.width, height: rect.height, rows: field.rows, cols: field.cols, y, edges,
+                    contained: within(rect, bounds) && within(rect, group),
+                    hit: edges.every(x => field === document.elementFromPoint(x, y)),
+                    close: center(element.querySelector('.btn-close')), send: center(element.querySelector('.notify__actions button')),
+                    overflow: element.scrollWidth - element.clientWidth};
+            });
+            const label = {width, direction, expand, mode, receipt};
+            if (!(receipt.width > 20 && receipt.contained && receipt.hit && receipt.overflow <= 1 &&
+                receipt.close.contained && receipt.close.hit && receipt.send.contained && receipt.send.hit)) {
+                failures.push(label);
+                continue;
+            }
+            assert.equal(receipt.rows, 2, JSON.stringify(label));
+            assert.equal(receipt.cols, mode === 'wide' ? 40 : mode === 'very-wide' ? 80 : 20, JSON.stringify(label));
+            if (mode === 'compact') assert.equal(receipt.width, 68, JSON.stringify(label));
+            for (const x of receipt.edges) {
+                await page.mouse.click(x, receipt.y);
+                assert.equal(await textarea.evaluate(element => document.activeElement === element), true, JSON.stringify(label));
+            }
+            await page.keyboard.type('x');
+            await page.keyboard.press('Enter');
+            await page.keyboard.type('y');
+            assert.equal(await textarea.inputValue(), 'x\ny', JSON.stringify(label));
+            await page.mouse.click(receipt.send.x, receipt.send.y);
+            assert.deepEqual(await page.evaluate(() => window.actions), [{trusted: true, text: 'x\ny'}], JSON.stringify(label));
+            await page.mouse.click(receipt.close.x, receipt.close.y);
+            assert.deepEqual(await page.evaluate(() => window.actions), [{trusted: true, text: 'x\ny'}, 'removed'], JSON.stringify(label));
+        }
+        assert.deepEqual(failures, [], 'multiline native reply controls must fit and keep both actions reachable');
+    });
+}

@@ -179,9 +179,9 @@
 
 /* Text-entry and select controls have an intrinsic width. Keep them inside
    their simple action column without changing unconstrained or expanded layouts. */
-.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> :is(select, input:where(:not([type]), [type="text" i], [type="email" i], [type="search" i], [type="url" i], [type="tel" i], [type="password" i]))),
-.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> :is(select, input:where(:not([type]), [type="text" i], [type="email" i], [type="search" i], [type="url" i], [type="tel" i], [type="password" i])))
-    > :is(select, input:where(:not([type]), [type="text" i], [type="email" i], [type="search" i], [type="url" i], [type="tel" i], [type="password" i])) {
+.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> :is(select, textarea, input:where(:not([type]), [type="text" i], [type="email" i], [type="search" i], [type="url" i], [type="tel" i], [type="password" i]))),
+.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> :is(select, textarea, input:where(:not([type]), [type="text" i], [type="email" i], [type="search" i], [type="url" i], [type="tel" i], [type="password" i])))
+    > :is(select, textarea, input:where(:not([type]), [type="text" i], [type="email" i], [type="search" i], [type="url" i], [type="tel" i], [type="password" i])) {
     min-inline-size: 0;
     max-inline-size: 100%;
 }
