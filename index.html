@@ -997,16 +997,25 @@
       outputPanel.classList.toggle('is-open', open);
     });
 
+    const copyFeedback = new WeakMap();
+
     async function copyText(text, button) {
       try {
         await navigator.clipboard.writeText(text);
-        const original = button.textContent;
-        if (button.id === 'copyCode') button.textContent = 'Copied';
-        else button.setAttribute('aria-label', 'Copied');
-        window.setTimeout(() => {
-          if (button.id === 'copyCode') button.textContent = original;
-          else button.setAttribute('aria-label', 'Copy');
+        const previous = copyFeedback.get(button);
+        const visibleLabel = button.id === 'copyCode';
+        const original = previous?.original ?? (visibleLabel ? button.textContent : button.getAttribute('aria-label'));
+        const setLabel = label => {
+          if (visibleLabel) button.textContent = label;
+          else button.setAttribute('aria-label', label);
+        };
+        if (previous) window.clearTimeout(previous.timer);
+        setLabel('Copied');
+        const timer = window.setTimeout(() => {
+          setLabel(original);
+          copyFeedback.delete(button);
         }, 1200);
+        copyFeedback.set(button, {original, timer});
       } catch {
         // Clipboard access can be unavailable on local file previews.
       }
