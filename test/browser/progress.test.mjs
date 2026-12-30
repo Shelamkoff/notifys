@@ -270,7 +270,7 @@ test('the first rendered progress frame and pre-frame pauses follow the lifetime
         customElements.define('focus-at-mount', class extends HTMLElement {
             connectedCallback() { this.focusAtMount(); }
         });
-        for (const scenario of ['normal', 'busy-before', 'busy-after', 'in-frame', 'in-frame-busy', 'pause-before-frame', 'resume-before-frame', 'pause-on-connect']) {
+        for (const scenario of ['normal', 'busy-before', 'busy-after', 'in-frame', 'in-frame-busy', 'busy-at-sample', 'pause-before-frame', 'resume-before-frame', 'pause-on-connect']) {
             const owner = new Notifier('top-right');
             let item, started, pausedAt, pausedDuration = 0;
             let removedAt;
@@ -307,23 +307,27 @@ test('the first rendered progress frame and pre-frame pauses follow the lifetime
                     }
                 }
                 await nextFrame();
-                await nextFrame();
-                const read = () => {
+                const firstFrame = await nextFrame();
+                const read = frameTime => {
                     const bar = item.element.querySelector('.notify__progress');
                     const style = getComputedStyle(bar);
                     return {scale: new DOMMatrix(style.transform).a, playState: style.animationPlayState,
-                        expected: 1 - ((pausedAt ?? performance.now()) - started - pausedDuration) / duration};
+                        // CSS progress is sampled at the frame timestamp, not at
+                        // the wall time when JavaScript next inspects that frame.
+                        expected: 1 - ((pausedAt ?? frameTime) - started - pausedDuration) / duration};
                 };
-                const first = read();
-                await nextFrame();
-                const second = read();
+                // A long application callback can delay this frame's observer without
+                // advancing the CSS animation to the next rendered frame.
+                if (scenario === 'busy-at-sample') work(350);
+                const first = read(firstFrame);
+                const second = read(await nextFrame());
                 const result = {scenario, first, second};
                 if (scenario === 'busy-after' || scenario === 'pause-before-frame') {
                     if (pausedAt !== undefined) {
                         await new Promise(resolve => setTimeout(resolve, Math.max(0, duration + 100 - (performance.now() - started))));
                         result.held = Boolean(item.element);
                         if (item.element) {
-                            result.heldScale = read().scale;
+                            result.heldScale = read(pausedAt).scale;
                             item.element.querySelector('button').blur();
                             pausedDuration = performance.now() - pausedAt;
                         }
