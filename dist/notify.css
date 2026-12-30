@@ -253,7 +253,7 @@
 }
 
 .notify__actions button.btn-text::before {
-    --notify-btn-text-bg-color: #3d3d3d;
+    --notify-btn-text-bg-color: #333333;
     border-radius: 6px;
     background-color: var(--notify-btn-text-bg-color);
 }
@@ -333,7 +333,7 @@
 }
 
 .notify__success .notify__actions button.btn-text::before {
-    --notify-btn-text-bg-color: #51d39152;
+    --notify-btn-text-bg-color: #51d3913c;
 }
 
 .notify__error {
@@ -356,8 +356,13 @@
     color: var(--notify-error-color);
 }
 
+/* Keep the small error action label legible during its opacity cue. */
+.notify__error .notify__actions button.btn-outline:hover {
+    opacity: .9;
+}
+
 .notify__error .notify__actions button.btn-text::before {
-    --notify-btn-text-bg-color: #f857823b;
+    --notify-btn-text-bg-color: #f8578220;
 }
 
 .notify__info {

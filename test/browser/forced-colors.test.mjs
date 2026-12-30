@@ -88,3 +88,85 @@ test('the elapsed progress stripe remains visible in light and dark forced-color
         } finally { await page.close(); }
     }
 });
+
+for (const expand of [false, true]) {
+    test(`standard action text retains contrast on hover (${expand ? 'expanded' : 'simple'})`, {timeout: 30000}, async t => {
+        const browser = await chromium.launch({executablePath: process.env.NOTIFYS_CHROMIUM_EXECUTABLE_PATH || undefined});
+        t.after(() => browser.close());
+        const page = await browser.newPage({viewport: {width: 600, height: 400}, reducedMotion: 'reduce'});
+        await page.route(`${base}**`, async route => {
+            const name = new URL(route.request().url()).pathname.slice(1);
+            if (!name) {
+                await route.fulfill({contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="/notify.css">'});
+                return;
+            }
+            assert.match(name, /^[\w.-]+\.(js|css)$/);
+            await route.fulfill({contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+                body: await readFile(new URL(`../../dist/${name}`, import.meta.url))});
+        });
+        await page.goto(base);
+        await page.evaluate(async () => { window.notifier = new (await import('/index.js')).Notifier(); });
+        const measure = async button => {
+            const png = await page.screenshot();
+            return button.evaluate(async (element, data) => {
+                const rect = element.getBoundingClientRect();
+                const style = getComputedStyle(element);
+                const image = new Image();
+                image.src = `data:image/png;base64,${data}`;
+                await image.decode();
+                const canvas = document.createElement('canvas');
+                canvas.width = image.naturalWidth;
+                canvas.height = image.naturalHeight;
+                const context = canvas.getContext('2d');
+                context.drawImage(image, 0, 0);
+                // Sample the painted padding, outside text and border. This
+                // observes the real pseudo-element background after compositing.
+                const background = [...context.getImageData(Math.floor(rect.left + 4), Math.floor(rect.top + rect.height / 2), 1, 1).data].slice(0, 3);
+                const opacity = Number(style.opacity);
+                const foreground = style.color.match(/\d+/g).map((value, i) => Number(value) * opacity + background[i] * (1 - opacity));
+                const luminance = rgb => rgb.map(value => value / 255)
+                    .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+                    .reduce((sum, value, i) => sum + value * [.2126, .7152, .0722][i], 0);
+                const contrast = (foreground, background) => {
+                    const [dark, light] = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
+                    return (light + .05) / (dark + .05);
+                };
+                return {background, opacity, ratio: contrast(foreground, background), fontSize: parseFloat(style.fontSize)};
+            }, png.toString('base64'));
+        };
+        let minimum = Infinity;
+        for (const type of Object.keys(colors)) {
+            await page.evaluate(({type, expand}) => {
+                notifier.removeAll();
+                notifier[type]({duration: 0, message: 'Review the action', expand, renderActions() {
+                    const actions = document.createElement('div');
+                    actions.className = 'notify__actions';
+                    for (const style of ['btn-outline', 'btn-text']) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = style;
+                        button.textContent = 'Review';
+                        actions.append(button);
+                    }
+                    return actions;
+                }});
+            }, {type, expand});
+            for (const style of ['btn-outline', 'btn-text']) {
+                const button = page.locator(`.notify .${style}`);
+                await page.mouse.move(0, 0);
+                const rest = await measure(button);
+                await button.hover();
+                const hovered = await measure(button);
+                assert.ok(rest.fontSize < 18.66 && hovered.fontSize < 18.66);
+                assert.ok(rest.ratio >= 4.5, `${type}/${style}/rest ${JSON.stringify(rest)}`);
+                assert.ok(hovered.ratio >= 4.5, `${type}/${style}/hover ${JSON.stringify(hovered)}`);
+                minimum = Math.min(minimum, rest.ratio, hovered.ratio);
+                if (style === 'btn-text') assert.notDeepEqual(hovered.background, rest.background);
+                else assert.ok(hovered.opacity < rest.opacity, 'outline actions retain a hover cue');
+            }
+        }
+        console.log(`Minimum action text contrast (${expand ? 'expanded' : 'simple'}): ${minimum.toFixed(3)}:1`);
+        await page.evaluate(() => notifier.destroy());
+        await page.close();
+    });
+}
