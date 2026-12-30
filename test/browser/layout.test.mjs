@@ -1211,3 +1211,102 @@ for (const width of [320, 500]) {
         }
     });
 }
+
+for (const width of [320, 500]) {
+    test(`native number actions keep editing and spinner controls reachable at ${width}px`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
+        await page.setViewportSize({width, height: 900});
+        for (const fontSize of [16, 32]) for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const mode of ['unbounded', 'bounded', 'compact', 'mixed']) {
+            await page.evaluate(({expand, direction, mode, fontSize}) => {
+                document.documentElement.dir = direction;
+                document.documentElement.style.fontSize = fontSize + 'px';
+                notifier.removeAll(); window.actions = [];
+                const item = notifier.info({title: 'Retry settings', message: 'Adjust the retry setting.', duration: 0, expand, renderActions() {
+                    const group = document.createElement('div'); group.className = 'notify__actions';
+                    const input = document.createElement('input'); input.type = 'number';
+                    input.setAttribute('aria-label', 'Retry attempts'); input.value = '2'; input.step = '1';
+                    if (mode === 'bounded') { input.min = '0'; input.max = '100'; input.step = '2'; }
+                    if (mode === 'compact') { input.style.boxSizing = 'border-box'; input.style.width = '68px'; }
+                    input.addEventListener('input', event => window.actions.push(['number', input.value, event.isTrusted]));
+                    group.append(input);
+                    if (mode === 'mixed') {
+                        const button = document.createElement('button'); button.type = 'button';
+                        button.className = 'btn-text'; button.textContent = 'Save';
+                        button.addEventListener('click', event => window.actions.push(['save', event.isTrusted]));
+                        group.append(button);
+                    }
+                    return group;
+                }});
+                item.onRemoved = () => window.actions.push(['removed']);
+            }, {expand, direction, mode, fontSize});
+            const receipt = await page.locator('.notify').evaluate(element => {
+                const card = element.getBoundingClientRect();
+                const input = element.querySelector('input');
+                const field = input.getBoundingClientRect();
+                const group = input.parentElement.getBoundingClientRect();
+                const close = element.querySelector('.btn-close');
+                const dismiss = close.getBoundingClientRect();
+                const sample = input.cloneNode(true);
+                sample.style.position = 'absolute'; sample.style.visibility = 'hidden'; document.body.append(sample);
+                const intrinsic = sample.getBoundingClientRect().width; sample.remove();
+                const within = (inner, outer) => inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
+                const hit = (target, x, y) => target.contains(document.elementFromPoint(x, y));
+                const left = field.x + 3, right = field.right - 3, y = field.y + field.height / 2;
+                const closeX = dismiss.x + dismiss.width / 2, closeY = dismiss.y + dismiss.height / 2;
+                const overlap = Math.max(0, Math.min(field.right, dismiss.right) - Math.max(field.left, dismiss.left)) *
+                    Math.max(0, Math.min(field.bottom, dismiss.bottom) - Math.max(field.top, dismiss.top));
+                return {width: field.width, intrinsic, left, right, y, closeX, closeY, overlap,
+                    spinnerX: getComputedStyle(input).direction === 'rtl' ? field.left + 8 : field.right - 8,
+                    spinnerUpY: field.top + 5, spinnerDownY: field.bottom - 5,
+                    contained: within(field, card) && within(field, group) && within(dismiss, card),
+                    hit: hit(input, left, y) && hit(input, right, y), closeHit: hit(close, closeX, closeY),
+                    overflow: element.scrollWidth - element.clientWidth};
+            });
+            const label = JSON.stringify({width, fontSize, direction, expand, mode, receipt});
+            assert.ok(receipt.contained && receipt.hit && receipt.closeHit && receipt.overlap <= .5 && receipt.overflow <= 1, label);
+            assert.ok(receipt.width > 30 && receipt.width <= receipt.intrinsic + .5, label);
+            if (mode === 'compact' || mode === 'bounded' || (fontSize === 16 && (width === 500 || expand)) && mode !== 'mixed') {
+                assert.ok(Math.abs(receipt.width - receipt.intrinsic) <= .5, label);
+            }
+            const number = page.getByRole('spinbutton', {name: 'Retry attempts'});
+            for (const x of [receipt.left, receipt.right]) {
+                await page.mouse.click(x, receipt.y);
+                assert.equal(await number.evaluate(input => document.activeElement === input), true, label);
+                assert.equal(await page.evaluate(() => notifier.firstNotify !== null), true, label);
+            }
+            // Focus the native text entry area, type a number, then exercise
+            // the native spinbutton's keyboard increment/decrement semantics.
+            await page.mouse.click(direction === 'ltr' ? receipt.left : receipt.right, receipt.y);
+            await page.keyboard.press('Control+a'); await page.keyboard.type('42');
+            assert.equal(await number.inputValue(), '42', label);
+            const incremented = mode === 'bounded' ? '44' : '43';
+            await page.keyboard.press('ArrowUp'); assert.equal(await number.inputValue(), incremented, label);
+            await page.keyboard.press('ArrowDown'); assert.equal(await number.inputValue(), '42', label);
+            // Chromium's native spinner paints at the input's inline end.
+            // Exercise the real painted up/down targets, not stepUp() calls.
+            await page.mouse.move(receipt.spinnerX, receipt.spinnerUpY);
+            await page.mouse.click(receipt.spinnerX, receipt.spinnerUpY);
+            assert.equal(await number.inputValue(), incremented, label);
+            await page.mouse.click(receipt.spinnerX, receipt.spinnerDownY);
+            assert.equal(await number.inputValue(), '42', label);
+            assert.ok(await page.evaluate(value => window.actions.some(event => event[0] === 'number' && event[1] === value && event[2]) && window.actions.every(event => event[0] !== 'number' || event[2]), incremented), label);
+            if (mode === 'bounded') {
+                await page.mouse.click(direction === 'ltr' ? receipt.left : receipt.right, receipt.y);
+                await page.keyboard.press('Control+a'); await page.keyboard.type('100');
+                await page.keyboard.press('ArrowUp'); await page.mouse.click(receipt.spinnerX, receipt.spinnerUpY);
+                assert.equal(await number.inputValue(), '100', label);
+                await page.mouse.click(direction === 'ltr' ? receipt.left : receipt.right, receipt.y);
+                await page.keyboard.press('Control+a'); await page.keyboard.type('0');
+                await page.keyboard.press('ArrowDown'); await page.mouse.click(receipt.spinnerX, receipt.spinnerDownY);
+                assert.equal(await number.inputValue(), '0', label);
+            }
+            if (mode === 'mixed') {
+                await page.getByRole('button', {name: 'Save', exact: true}).click();
+                assert.deepEqual(await page.evaluate(() => window.actions.at(-1)), ['save', true], label);
+            }
+            await page.mouse.click(receipt.closeX, receipt.closeY);
+            assert.deepEqual(await page.evaluate(() => window.actions.filter(e => e[0] === 'removed')), [['removed']], label);
+            assert.equal(await page.evaluate(() => notifier.firstNotify), null, label);
+        }
+    });
+}
