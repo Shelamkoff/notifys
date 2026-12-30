@@ -131,6 +131,7 @@ test('a short viewport can scroll stacked notifications and reach their close co
 
 test('mixed-width notifications retain the selected horizontal position as the stack changes', {timeout: 20000}, async t => {
     const page = await mount(t, {width: 1100, position: 'top-center', expand: false, count: 1});
+    await page.addStyleTag({content: '* {margin: 0}'});
     await page.evaluate(() => {
         window.narrow = notifier.firstNotify;
         window.narrowElement = narrow.element;
@@ -154,8 +155,11 @@ test('mixed-width notifications retain the selected horizontal position as the s
         assert.ok(Math.abs(sample.actual - sample.expected) < 1, JSON.stringify(sample));
         return sample.card;
     };
-    for (const direction of ['ltr', 'rtl']) {
-        await page.evaluate(dir => { document.documentElement.dir = dir; }, direction);
+    for (const [semanticDirection, cssDirection] of [['ltr', ''], ['rtl', ''], ['ltr', 'rtl'], ['rtl', 'ltr']]) {
+        await page.evaluate(([dir, css]) => {
+            document.documentElement.dir = dir;
+            document.body.style.direction = css;
+        }, [semanticDirection, cssDirection]);
         for (const position of ['top-left', 'top-center', 'top-right', 'bottom-left', 'bottom-center', 'bottom-right']) {
             await page.evaluate(pos => notifier.setPosition(pos), position);
             const before = await assertAligned(1);

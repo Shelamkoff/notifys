@@ -45,9 +45,10 @@
     transform: translateX(-50%);
 }
 
-.notify__container.top-left,
-.notify__container.bottom-left {
-    align-items: flex-start;
+/* Auto margins align the card to a physical edge, independently of
+   both HTML dir and the writing direction inherited from host styles. */
+.notify__container:where(.top-left, .bottom-left) > * {
+    margin-right: auto;
 }
 
 .notify__container.top-center,
@@ -55,20 +56,8 @@
     align-items: center;
 }
 
-.notify__container.top-right,
-.notify__container.bottom-right {
-    align-items: flex-end;
-}
-
-/* Position names refer to physical edges, including in RTL documents. */
-.notify__container.top-left:dir(rtl),
-.notify__container.bottom-left:dir(rtl) {
-    align-items: flex-end;
-}
-
-.notify__container.top-right:dir(rtl),
-.notify__container.bottom-right:dir(rtl) {
-    align-items: flex-start;
+.notify__container:where(.top-right, .bottom-right) > * {
+    margin-left: auto;
 }
 
 .notify {
