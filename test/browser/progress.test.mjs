@@ -91,9 +91,19 @@ test('motion preference changes retain a hover-paused countdown and the remainin
     await page.emulateMedia({reducedMotion: 'reduce'});
     await waitHidden(page, true);
     await waitElapsed(page, 1050);
+    await page.evaluate(() => {
+        const card = window.item.element;
+        const bar = card.querySelector('.notify__progress');
+        const sample = () => ({
+            elapsed: performance.now() - window.started,
+            playState: getComputedStyle(bar).animationPlayState,
+        });
+        card.addEventListener('mouseenter', () => { window.hoverStart = sample(); }, {once: true});
+        card.addEventListener('mouseleave', () => { window.hoverEnd = sample(); }, {once: true});
+    });
     await page.locator('.notify').hover();
-    await page.waitForFunction(() => getComputedStyle(window.item.element.querySelector('.notify__progress')).animationPlayState === 'paused');
-    const pausedAt = await page.evaluate(() => performance.now() - window.started);
+    const {elapsed: pausedAt, playState} = await page.evaluate(() => window.hoverStart);
+    assert.equal(playState, 'paused');
 
     await page.emulateMedia({reducedMotion: 'no-preference'});
     await waitHidden(page, false);
@@ -106,13 +116,17 @@ test('motion preference changes retain a hover-paused countdown and the remainin
     assert.ok(Math.abs(stillPaused.scale - paused.scale) < .005, 'paused progress must not move');
 
     await page.mouse.move(1, 1);
-    await page.waitForFunction(() => getComputedStyle(window.item.element.querySelector('.notify__progress')).animationPlayState === 'running');
-    const resumedAt = await page.evaluate(() => performance.now() - window.started);
     await page.waitForFunction(() => window.item.element === undefined);
-    const removed = await page.evaluate(() => window.removedAt - window.started);
+    // Automation may not sample until after dismissal. Compare the in-page
+    // events themselves, not the times Playwright happens to read them.
+    const {resumed, removed} = await page.evaluate(() => ({
+        resumed: window.hoverEnd,
+        removed: window.removedAt - window.started,
+    }));
+    assert.equal(resumed.playState, 'running');
     const remaining = duration - pausedAt;
-    assert.ok(Math.abs((removed - resumedAt) - remaining) < 500,
-        `remaining lifetime ${removed - resumedAt}ms should be near ${remaining}ms`);
+    assert.ok(Math.abs((removed - resumed.elapsed) - remaining) < 500,
+        `remaining lifetime ${removed - resumed.elapsed}ms should be near ${remaining}ms`);
 });
 
 test('native stopped descendant focus events still pause and resume each notifier lifetime', {timeout: 60000}, async t => {
