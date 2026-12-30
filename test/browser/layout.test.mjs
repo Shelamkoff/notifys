@@ -1028,3 +1028,85 @@ for (const width of [320, 500]) {
         assert.deepEqual(failures, [], 'multiline native reply controls must fit and keep both actions reachable');
     });
 }
+
+for (const width of [320, 500]) {
+    test(`native range actions keep both slider ends and dismissal reachable at ${width}px`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
+        for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const mode of ['default', 'compact', 'wide', 'mixed']) {
+            await page.evaluate(({expand, direction, mode}) => {
+                document.documentElement.dir = direction;
+                notifier.removeAll();
+                window.actions = [];
+                const item = notifier.info({title: 'Retry settings', message: 'Adjust the retry setting.', duration: 0, expand, renderActions() {
+                    const group = document.createElement('div');
+                    group.className = 'notify__actions';
+                    const input = document.createElement('input');
+                    input.type = 'range';
+                    input.setAttribute('aria-label', 'Retry setting');
+                    input.min = '0'; input.max = '100'; input.step = '1'; input.value = '50';
+                    if (mode === 'compact' || mode === 'wide') input.style.width = mode === 'compact' ? '68px' : '180px';
+                    input.addEventListener('input', event => window.actions.push(['range', input.valueAsNumber, event.isTrusted]));
+                    group.append(input);
+                    if (mode === 'mixed') {
+                        const button = document.createElement('button');
+                        button.type = 'button'; button.className = 'btn-outline'; button.textContent = 'Save';
+                        button.addEventListener('click', event => window.actions.push(['save', event.isTrusted]));
+                        group.append(button);
+                    }
+                    return group;
+                }});
+                item.onRemoved = () => window.actions.push(['removed']);
+            }, {expand, direction, mode});
+            const receipt = await page.locator('.notify').evaluate(element => {
+                const input = element.querySelector('input');
+                const close = element.querySelector('.btn-close');
+                const card = element.getBoundingClientRect();
+                const group = input.parentElement.getBoundingClientRect();
+                const slider = input.getBoundingClientRect();
+                const dismiss = close.getBoundingClientRect();
+                const contained = (inner, outer) => inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
+                const hit = (target, x, y) => target.contains(document.elementFromPoint(x, y));
+                const y = slider.y + slider.height / 2;
+                const left = slider.x + 3, right = slider.right - 3;
+                const closeX = dismiss.x + dismiss.width / 2, closeY = dismiss.y + dismiss.height / 2;
+                const sample = input.cloneNode(true);
+                sample.style.position = 'absolute'; sample.style.visibility = 'hidden';
+                document.body.append(sample);
+                const intrinsic = sample.getBoundingClientRect().width;
+                sample.remove();
+                const overlap = Math.max(0, Math.min(slider.right, dismiss.right) - Math.max(slider.left, dismiss.left)) *
+                    Math.max(0, Math.min(slider.bottom, dismiss.bottom) - Math.max(slider.top, dismiss.top));
+                return {width: slider.width, intrinsic, left, right, y, closeX, closeY, overlap,
+                    contained: contained(slider, card) && contained(slider, group) && contained(dismiss, card),
+                    hit: hit(input, left, y) && hit(input, right, y), closeHit: hit(close, closeX, closeY),
+                    overflow: element.scrollWidth - element.clientWidth};
+            });
+            const label = JSON.stringify({width, direction, expand, mode, receipt});
+            assert.ok(receipt.contained && receipt.hit && receipt.closeHit && receipt.overlap <= .5 && receipt.overflow <= 1, label);
+            assert.ok(receipt.width > 20 && receipt.width <= receipt.intrinsic + .5, label);
+            if (mode === 'compact' || (expand || width === 500) && mode !== 'mixed') {
+                assert.ok(Math.abs(receipt.width - receipt.intrinsic) <= .5, label);
+            }
+            const slider = page.getByRole('slider', {name: 'Retry setting'});
+            await page.mouse.click(receipt.left, receipt.y);
+            const leftValue = Number(await slider.inputValue());
+            await page.mouse.click(receipt.right, receipt.y);
+            const rightValue = Number(await slider.inputValue());
+            assert.ok(direction === 'ltr' ? leftValue < 10 && rightValue > 90 : leftValue > 90 && rightValue < 10, label);
+            assert.equal(await slider.evaluate(input => document.activeElement === input), true, label);
+            await page.keyboard.press('Home');
+            assert.equal(await slider.inputValue(), '0', label);
+            await page.keyboard.press('End');
+            assert.equal(await slider.inputValue(), '100', label);
+            assert.equal(await page.evaluate(() => notifier.firstNotify !== null), true, label);
+            assert.ok(await page.evaluate(() => window.actions.length >= 2 && window.actions.every(event => event[0] === 'range' && event[2])), label);
+            if (mode === 'mixed') {
+                await page.getByRole('button', {name: 'Save', exact: true}).click();
+                assert.deepEqual(await page.evaluate(() => window.actions.at(-1)), ['save', true], label);
+            }
+            await page.mouse.click(receipt.closeX, receipt.closeY);
+            assert.deepEqual(await page.evaluate(() => window.actions.filter(e => e[0] === 'removed')), [['removed']], label);
+            assert.equal(await page.evaluate(() => notifier.firstNotify), null, label);
+        }
+    });
+}
