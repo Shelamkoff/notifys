@@ -28,3 +28,17 @@ new MinifiedNotifier().error('Error');
 
 // @ts-expect-error durations are numeric
 notifier.simple({message: 'Invalid', duration: '3000'});
+
+const removalOwner = {
+    removed: [] as INotification[],
+    handle(this: {removed: INotification[]}, notification: INotification) {
+        this.removed.push(notification);
+    },
+};
+const direct = new Notification({message: 'Callback'});
+// @ts-expect-error a detached removal callback cannot require a receiver
+direct.onRemoved = removalOwner.handle;
+// @ts-expect-error the public notification interface has the same callback contract
+custom.onRemoved = removalOwner.handle;
+direct.onRemoved = removalOwner.handle.bind(removalOwner);
+custom.onRemoved = removalOwner.handle.bind(removalOwner);

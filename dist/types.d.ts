@@ -7,7 +7,8 @@ export declare const Position: {
     readonly bottomLeft: "bottom-left";
 };
 export type Position = typeof Position[keyof typeof Position];
-export type OnRemovedHandler = (notification: INotification) => void;
+/** Built-in notifications invoke the callback without a receiver. */
+export type OnRemovedHandler = (this: void, notification: INotification) => void;
 export type LifecycleState = 'idle' | 'rendering' | 'visible' | 'closing' | 'closed';
 export interface NotificationOptions {
     message: string;

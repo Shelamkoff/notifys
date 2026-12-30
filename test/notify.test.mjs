@@ -2129,3 +2129,21 @@ for (const operation of ['focusin', 'destroy']) {
         } finally { notifier.destroy(); }
     });
 }
+
+test('bound removal callbacks preserve their owner without requiring a notification receiver', () => {
+    const notifier = new Notifier();
+    const item = notifier.simple({message: 'Callback', duration: 0});
+    const owner = {
+        removed: [],
+        handle(notification) {
+            this.removed.push(notification);
+        },
+    };
+    item.onRemoved = owner.handle.bind(owner);
+    notifier.remove(item);
+    notifier.remove(item);
+    notifier.destroy();
+    assert.deepEqual(owner.removed, [item]);
+    assert.equal(notifier.firstNotify, null);
+    assert.equal(item.element, undefined);
+});
