@@ -79,7 +79,7 @@ notifier.warning({
 });
 ```
 
-Standard action buttons (`btn-outline` and `btn-text`) wrap long labels. Simple notifications with a `notify__actions` group use intrinsic CSS Grid columns to preserve the icon and close control in browsers supporting `:has()`; older engines retain the flex layout. A native `select` or single-line text input (default or `type="text"`) placed directly in a simple notification’s `notify__actions` group contracts to the available action column when needed, keeping the close control reachable. Native selects placed directly in an expanded notification’s action group also contract to fit the row when their option labels are longer than the available width.
+Standard action buttons (`btn-outline` and `btn-text`) wrap long labels. Simple notifications with a `notify__actions` group use intrinsic CSS Grid columns to preserve the icon and close control in browsers supporting `:has()`; older engines retain the flex layout. A native `select` or single-line text input (default, `text`, `email`, `search`, `url`, `tel`, or `password`) placed directly in a simple notification’s `notify__actions` group contracts to the available action column when needed, keeping the close control reachable. Native selects placed directly in an expanded notification’s action group also contract to fit the row when their option labels are longer than the available width.
 
 ## HTML content
 

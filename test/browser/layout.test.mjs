@@ -778,3 +778,54 @@ test('long native select options remain reachable in expanded notifications', {t
         assert.deepEqual(await page.evaluate(() => window.actions), [[names[1], true], ['removed']], label);
     }
 });
+
+test('single-line native action input types keep their entry and close controls reachable', {timeout: 50000}, async t => {
+    const page = await mount(t, {width: 320, position: 'top-center', expand: false, count: 0});
+    for (const width of [320, 500]) for (const direction of ['ltr', 'rtl']) {
+        await page.setViewportSize({width, height: 360});
+        for (const type of ['email', 'search', 'url', 'tel', 'password']) {
+            await page.evaluate(({type, direction}) => {
+                document.documentElement.dir = direction;
+                notifier.removeAll();
+                window.actions = [];
+                const item = notifier.warning({message: 'Review changes.', duration: 0, renderActions() {
+                    const group = document.createElement('div');
+                    group.className = 'notify__actions';
+                    const input = document.createElement('input');
+                    input.type = type;
+                    input.setAttribute('aria-label', 'Reply');
+                    input.addEventListener('input', event => window.actions.push(event.isTrusted));
+                    group.append(input);
+                    return group;
+                }});
+                item.onRemoved = () => window.actions.push('removed');
+            }, {type, direction});
+            const input = page.locator('.notify input');
+            const receipt = await input.evaluate(element => {
+                const rect = element.getBoundingClientRect();
+                const group = element.parentElement.getBoundingClientRect();
+                const card = element.closest('.notify');
+                const bounds = card.getBoundingClientRect();
+                const close = card.querySelector('.btn-close').getBoundingClientRect();
+                const within = outer => rect.left >= outer.left - .5 && rect.right <= outer.right + .5;
+                const y = rect.top + rect.height / 2;
+                const x = [rect.left + 5, rect.right - 5];
+                return {width: rect.width, x, y,
+                    contained: within(bounds) && within(group),
+                    hit: x.every(point => document.elementFromPoint(point, y) === element),
+                    overlap: Math.max(0, Math.min(rect.right, close.right) - Math.max(rect.left, close.left)),
+                    overflow: card.scrollWidth - card.clientWidth};
+            });
+            const label = JSON.stringify({width, direction, type, receipt});
+            assert.ok(receipt.width > 20 && receipt.contained && receipt.hit && receipt.overlap <= .5 && receipt.overflow <= 1, label);
+            for (const x of receipt.x) {
+                await page.mouse.click(x, receipt.y);
+                assert.equal(await input.evaluate(element => document.activeElement === element), true, label);
+                await page.keyboard.type('x');
+            }
+            assert.equal(await input.inputValue(), 'xx', label);
+            await page.getByRole('button', {name: 'Close notification'}).click();
+            assert.deepEqual(await page.evaluate(() => window.actions), [true, true, 'removed'], label);
+        }
+    }
+});
