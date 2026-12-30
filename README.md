@@ -92,7 +92,7 @@ notifier.info({
 });
 ```
 
-Preformatted message text keeps explicit spaces and line breaks while wrapping long lines to keep notification controls reachable.
+Preformatted message text keeps explicit spaces and line breaks while wrapping long lines to keep notification controls reachable. Inline SVG graphics and images are constrained to the available message width without overriding authored heights.
 
 The `icon` option accepts trusted SVG or HTML.
 

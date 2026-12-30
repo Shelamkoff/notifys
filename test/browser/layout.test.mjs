@@ -887,3 +887,66 @@ for (const width of [320, 500]) {
         }
     });
 }
+
+for (const width of [320, 500]) {
+    test(`trusted inline SVG keeps notification controls reachable (${width}px)`, {timeout: 30000}, async t => {
+        const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
+        await page.setViewportSize({width, height: 650});
+        for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const actions of [false, true]) {
+            for (const mode of ['small', 'large', 'nested']) {
+                await page.evaluate(({direction, expand, actions, mode}) => {
+                    document.documentElement.dir = direction;
+                    notifier.removeAll();
+                    window.actions = [];
+                    const [w, h] = mode === 'small' ? [40, 20] : [800, 40];
+                    const svg = `<svg role="img" aria-label="Chart" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="blue"/></svg>`;
+                    notifier.info({title: 'Report', message: 'Chart ' + (mode === 'nested' ? '<span>' + svg + '</span>' : svg),
+                        allowHtml: true, expand, duration: 0,
+                        ...(actions ? {renderActions() {
+                            const group = document.createElement('div');
+                            group.className = 'notify__actions';
+                            const button = document.createElement('button');
+                            button.type = 'button';
+                            button.className = 'btn-outline';
+                            button.textContent = 'Okay';
+                            button.addEventListener('click', event => window.actions.push(event.isTrusted));
+                            group.append(button);
+                            return group;
+                        }} : {}),
+                    });
+                }, {direction, expand, actions, mode});
+                const card = page.locator('.notify');
+                const receipt = await card.evaluate(element => {
+                    const bounds = element.getBoundingClientRect();
+                    const message = element.querySelector('.notify__message');
+                    const svg = message.querySelector('svg');
+                    const rect = svg.getBoundingClientRect();
+                    const within = (inner, outer) => inner.left >= outer.left - .5 && inner.right <= outer.right + .5;
+                    const center = button => {
+                        const rect = button.getBoundingClientRect();
+                        const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+                        return {x, y, contained: within(rect, bounds), hit: button.contains(document.elementFromPoint(x, y))};
+                    };
+                    const action = element.querySelector('.notify__actions button');
+                    return {size: [rect.width, rect.height], label: svg.getAttribute('aria-label'),
+                        contained: within(rect, bounds) && within(rect, message.getBoundingClientRect()),
+                        overflow: element.scrollWidth - element.clientWidth,
+                        close: center(element.querySelector('.btn-close')), action: action ? center(action) : null};
+                });
+                const label = JSON.stringify({width, direction, expand, actions, mode, receipt});
+                assert.equal(receipt.label, 'Chart', label);
+                assert.ok(receipt.contained && receipt.overflow <= 1, label);
+                assert.ok(receipt.close.contained && receipt.close.hit, label);
+                if (mode === 'small') assert.deepEqual(receipt.size, [40, 20], label);
+                else assert.ok(receipt.size[0] > 0 && receipt.size[0] < 800 && receipt.size[1] === 40, label);
+                if (actions) {
+                    assert.ok(receipt.action?.contained && receipt.action.hit, label);
+                    await page.mouse.click(receipt.action.x, receipt.action.y);
+                    assert.deepEqual(await page.evaluate(() => window.actions), [true], label);
+                }
+                await page.mouse.click(receipt.close.x, receipt.close.y);
+                assert.equal(await page.evaluate(() => notifier.firstNotify), null, label);
+            }
+        }
+    });
+}

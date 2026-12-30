@@ -109,8 +109,8 @@
     overflow-wrap: anywhere;
 }
 
-/* Constrain intrinsic message images without overriding their height. */
-.notify__message img {
+/* Constrain intrinsic message graphics without overriding their authored height. */
+.notify__message :is(img, svg) {
     max-inline-size: 100%;
 }
 
