@@ -147,6 +147,12 @@
     margin-inline-start: auto;
 }
 
+/* Author flex styles must not make native hidden action controls visible.
+   Preserve the distinct hidden=until-found behavior. */
+.notify :where(.notify__actions, button.btn-close, .notify__actions button.btn-text)[hidden]:not([hidden="until-found" i]) {
+    display: none;
+}
+
 /* Reserve the icon and close control's intrinsic space before sharing the
    remainder between the message and actions. Flex shrinking the action
    row after allowing emergency word breaks can squeeze ordinary labels. */

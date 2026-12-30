@@ -712,3 +712,108 @@ test('touch compatibility mouse events do not suspend dismissal; real hover and 
     assert.equal((await read()).removed, 1);
     await page.evaluate(() => notifier.destroy());
 });
+
+for (const expand of [false, true]) {
+    test(`native hidden controls release focus and the remaining lifetime (${expand ? 'expanded' : 'simple'})`, {timeout: 30000}, async t => {
+        const page = await browser.newPage({viewport: {width: 800, height: 500}, reducedMotion: 'reduce'});
+        t.after(() => page.close());
+        await page.clock.install({time: new Date('2026-01-01T00:00:00Z')});
+        await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+        await page.route(`${base}**`, async route => {
+            const name = new URL(route.request().url()).pathname.slice(1);
+            if (!name) {
+                await route.fulfill({contentType: 'text/html', body: '<!doctype html><link rel="stylesheet" href="/notify.css"><button id="outside">Outside</button>'});
+                return;
+            }
+            assert.match(name, /^[\w.-]+\.(js|css)$/);
+            await route.fulfill({contentType: name.endsWith('.css') ? 'text/css' : 'text/javascript',
+                body: await readFile(new URL(`../../dist/${name}`, import.meta.url))});
+        });
+        await page.goto(base);
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.evaluate(async () => { window.notifier = new (await import('/index.js')).Notifier(); });
+        const failures = [];
+        for (const [mode, buttonStyle] of [['group', 'btn-outline'], ['group', 'btn-text'], ['button', 'btn-outline'], ['button', 'btn-text'], ['close', 'btn-text']]) {
+            const label = `${mode}/${buttonStyle}`;
+            const initiallyHidden = await page.evaluate(({expand, mode, buttonStyle}) => {
+                window.removed = 0;
+                window.focusEvents = [];
+                window.removedAt = null;
+                window.startedAt = performance.now();
+                window.item = notifier.warning({message: 'Action required', expand, duration: 1000, pauseOnHover: false, renderActions() {
+                    const group = document.createElement('div');
+                    group.className = 'notify__actions';
+                    const button = document.createElement('button');
+                    button.textContent = 'Retry';
+                    button.type = 'button';
+                    button.className = buttonStyle;
+                    group.append(button);
+                    return group;
+                }});
+                item.onRemoved = () => { removed++; removedAt = performance.now(); };
+                window.group = item.element.querySelector('.notify__actions');
+                window.action = mode === 'close' ? item.element.querySelector('.btn-close') : group.querySelector('button');
+                window.hiddenTarget = mode === 'group' ? group : action;
+                window.bar = item.element.querySelector('.notify__progress');
+                for (const type of ['focusin', 'focusout']) item.element.addEventListener(type, event => {
+                    if (event.target === action) focusEvents.push({type, trusted: event.isTrusted, time: performance.now(),
+                        playState: getComputedStyle(bar).animationPlayState});
+                }, {capture: true});
+                hiddenTarget.hidden = true;
+                const hidden = getComputedStyle(hiddenTarget).display === 'none';
+                hiddenTarget.hidden = false;
+                return {hidden, restored: getComputedStyle(hiddenTarget).display !== 'none'};
+            }, {expand, mode, buttonStyle});
+            await page.clock.runFor(250);
+            // Focus the actual keyboard-operable control; use the explicit DOM
+            // focus API so the independent order of the expanded header is immaterial.
+            await page.evaluate(() => { action.focus(); });
+            assert.equal(await page.evaluate(() => document.activeElement === action), true, label);
+            assert.equal(await page.evaluate(() => getComputedStyle(bar).animationPlayState), 'paused', label);
+            await page.clock.runFor(2000);
+            assert.equal(await page.evaluate(() => removed), 0, label);
+            const hidden = await page.evaluate(() => { hiddenTarget.hidden = true; return getComputedStyle(hiddenTarget).display === 'none'; });
+            // Native unfocus may be deferred until a real render opportunity.
+            // Measure the actual trusted focus events and timer callback, not
+            // a driver sample taken at an assumed point in that delivery.
+            for (let frame = 0; frame < 10; frame++) {
+                await page.clock.runFor(100);
+                if (await page.evaluate(() => focusEvents.some(event => event.type === 'focusout'))) break;
+            }
+            // Advance the full remaining lifetime only after native unfocus
+            // had a chance to deliver its own event.
+            await page.clock.runFor(1100);
+            const final = await page.evaluate(() => ({removed, retired: item.element === undefined && notifier.firstNotify === null,
+                focused: document.activeElement === action, focusEvents, startedAt, removedAt}));
+            const [focusIn, focusOut] = final.focusEvents;
+            const remaining = focusIn ? 1000 - (focusIn.time - final.startedAt) : NaN;
+            if (!initiallyHidden.hidden || !initiallyHidden.restored || !hidden || final.focused ||
+                final.removed !== 1 || !final.retired || final.focusEvents.length !== 2 ||
+                !focusIn.trusted || focusIn.type !== 'focusin' || focusIn.playState !== 'paused' ||
+                !focusOut.trusted || focusOut.type !== 'focusout' || focusOut.playState !== 'running' ||
+                Math.abs((final.removedAt - focusOut.time) - remaining) > 50) {
+                failures.push({label, initiallyHidden, hidden, final, remaining});
+            }
+            await page.evaluate(() => notifier.removeAll());
+        }
+        // Unlike ordinary hidden, hidden=until-found on a group is allowed to
+        // retain a layout box, enabling the browser's find-in-page behavior.
+        const untilFound = await page.evaluate(() => {
+            const item = notifier.simple({duration: 0, message: 'Persistent', renderActions() {
+                const group = document.createElement('div');
+                group.className = 'notify__actions';
+                group.setAttribute('hidden', 'until-found');
+                group.textContent = 'Findable action';
+                return group;
+            }});
+            const style = getComputedStyle(item.element.querySelector('.notify__actions'));
+            return {display: style.display, contentVisibility: style.contentVisibility};
+        });
+        assert.notEqual(untilFound.display, 'none');
+        assert.equal(untilFound.contentVisibility, 'hidden');
+        await page.evaluate(() => notifier.destroy());
+        assert.deepEqual(errors, []);
+        assert.deepEqual(failures, [], 'ordinary hidden standard controls must not remain rendered or keep a timed toast paused');
+    });
+}
