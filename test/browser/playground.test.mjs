@@ -3,7 +3,7 @@ import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
 
-async function openPlayground(t) {
+async function openPlayground(t, {pauseClock = false} = {}) {
     const browser = await chromium.launch({executablePath: process.env.NOTIFYS_CHROMIUM_EXECUTABLE_PATH || undefined});
     t.after(() => browser.close());
     const context = await browser.newContext({permissions: ['clipboard-read', 'clipboard-write']});
@@ -17,6 +17,10 @@ async function openPlayground(t) {
         const contentType = path.endsWith('.html') ? 'text/html' : path.endsWith('.js') ? 'text/javascript' : 'text/css';
         await route.fulfill({contentType, body: await readFile(new URL(`../../${path}`, import.meta.url))});
     });
+    if (pauseClock) {
+        await page.clock.install({time: new Date('2025-01-01T10:00:00Z')});
+        await page.clock.pauseAt(new Date('2025-01-01T10:00:01Z'));
+    }
     await page.goto(base);
     return page;
 }
@@ -100,4 +104,34 @@ test('rapid type-card activations preview the options chosen at each activation'
         {type: 'error', message: 'Second card'},
         {type: 'error', message: 'Current editor'},
     ]);
+});
+
+test('Clear all retires visible and queued demo previews without blocking later examples', async t => {
+    const page = await openPlayground(t, {pauseClock: true});
+    const messages = () => page.locator('#stage .notify__message').allTextContents();
+    assert.deepEqual(await messages(), []);
+    await page.evaluate(() => {
+        document.querySelector('#duration').value = '0';
+        document.querySelector('#appear').value = '';
+        document.querySelector('#disappear').value = '';
+        document.querySelector('#message').value = 'Visible example';
+        document.querySelector('#show').click();
+        document.querySelector('#message').value = 'Queued example';
+        document.querySelector('[data-type="warning"]').click();
+    });
+    assert.deepEqual(await messages(), ['Visible example']);
+    await page.clock.runFor(100);
+    await page.locator('#clear').evaluate(button => button.click());
+    // Both the queued type-card preview and startup greeting would otherwise
+    // be delivered after the user's clear operation.
+    await page.clock.runFor(1000);
+    assert.deepEqual(await messages(), []);
+
+    await page.evaluate(() => {
+        document.querySelector('#message').value = 'New example';
+        document.querySelector('[data-type="success"]').click();
+    });
+    await page.clock.runFor(321);
+    assert.deepEqual(await messages(), ['New example']);
+    assert.equal(await page.locator('#stage .notify__success').count(), 1);
 });

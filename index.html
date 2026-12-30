@@ -961,8 +961,22 @@
       notifier[notificationType](options);
     }
 
+    const pendingPreviews = new Set();
+
+    function schedulePreview(callback, delay) {
+      const timeout = window.setTimeout(() => {
+        pendingPreviews.delete(timeout);
+        callback();
+      }, delay);
+      pendingPreviews.add(timeout);
+    }
+
     $('show').addEventListener('click', () => showNotification());
-    $('clear').addEventListener('click', () => notifier.removeAll());
+    $('clear').addEventListener('click', () => {
+      for (const timeout of pendingPreviews) window.clearTimeout(timeout);
+      pendingPreviews.clear();
+      notifier.removeAll();
+    });
     position.addEventListener('change', () => { notifier.setPosition(position.value); syncPreview(); });
 
     for (const input of [type, message, duration, durationRange, appear, disappear, progress, pause, expanded]) {
@@ -982,7 +996,7 @@
         const selection = type.value;
         const options = getOptions();
         document.querySelector('#demo').scrollIntoView({behavior: 'smooth', block: 'center'});
-        window.setTimeout(() => showNotification(selection, options), 320);
+        schedulePreview(() => showNotification(selection, options), 320);
       });
     });
 
@@ -1032,7 +1046,7 @@
     document.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', () => copyText(button.dataset.copy, button)));
 
     syncPreview();
-    window.setTimeout(() => notifier.info({message: 'notifys demo is ready.', duration: 2800, showProgress: true, pauseOnHover: true, appearAnimation: 'fadeInDown', disappearAnimation: 'fadeOutUp'}), 700);
+    schedulePreview(() => notifier.info({message: 'notifys demo is ready.', duration: 2800, showProgress: true, pauseOnHover: true, appearAnimation: 'fadeInDown', disappearAnimation: 'fadeOutUp'}), 700);
   </script>
 </body>
 </html>
