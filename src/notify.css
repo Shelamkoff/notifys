@@ -177,11 +177,11 @@
     grid-column: 4;
 }
 
-/* Native selects have an intrinsic option width. Keep a direct select and
-   its action group within the assigned grid column rather than covering
-   the adjacent close button. Unconstrained and expanded layouts are unchanged. */
-.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> select),
-.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> select) > select {
+/* Text-entry and select controls have an intrinsic width. Keep them inside
+   their simple action column without changing unconstrained or expanded layouts. */
+.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> :is(select, input:where(:not([type]), [type="text" i]))),
+.notify:not(.notify__expanded) .notify__body > .notify__actions:has(> :is(select, input:where(:not([type]), [type="text" i])))
+    > :is(select, input:where(:not([type]), [type="text" i])) {
     min-inline-size: 0;
     max-inline-size: 100%;
 }

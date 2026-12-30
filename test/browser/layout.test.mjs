@@ -678,3 +678,45 @@ for (const width of [320, 375, 500]) {
         }
     });
 }
+
+test('typing at either end of a reply action never presses the adjacent dismiss button', {timeout: 50000}, async t => {
+    const page = await mount(t, {width: 320, position: 'top-center', expand: false, count: 0});
+    for (const width of [320, 500]) for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const field of ['default', 'text', 'compact']) {
+        await page.setViewportSize({width, height: 360});
+        await page.evaluate(({expand, direction, field}) => {
+            document.documentElement.dir = direction;
+            notifier.removeAll();
+            notifier.info({title: 'New message', message: 'Send a reply.', duration: 0, expand, renderActions() {
+                const group = document.createElement('div');
+                group.className = 'notify__actions';
+                const input = document.createElement('input');
+                input.setAttribute('aria-label', 'Quick reply');
+                if (field !== 'default') input.type = 'text';
+                if (field === 'compact') {
+                    input.style.boxSizing = 'border-box';
+                    input.style.width = '68px';
+                }
+                group.append(input);
+                return group;
+            }});
+        }, {expand, direction, field});
+        const input = page.getByRole('textbox', {name: 'Quick reply'});
+        const rect = await input.boundingBox();
+        const close = page.getByRole('button', {name: 'Close notification'});
+        const dismiss = await close.boundingBox();
+        assert.ok(rect && dismiss);
+        assert.ok(rect.width > 20);
+        if (field === 'compact') assert.equal(rect.width, 68);
+        const overlap = Math.min(rect.x + rect.width, dismiss.x + dismiss.width) - Math.max(rect.x, dismiss.x);
+        assert.ok(overlap <= 0.5 || Math.min(rect.y + rect.height, dismiss.y + dismiss.height) <= Math.max(rect.y, dismiss.y),
+            JSON.stringify({width, direction, expand, field, rect, dismiss}));
+        for (const x of [rect.x + 3, rect.x + rect.width - 3]) {
+            await page.mouse.click(x, rect.y + rect.height / 2);
+            assert.equal(await input.evaluate(el => document.activeElement === el), true);
+            await page.keyboard.type('x');
+        }
+        assert.equal(await input.inputValue(), 'xx');
+        await close.click();
+        assert.equal(await page.evaluate(() => notifier.firstNotify), null);
+    }
+});
