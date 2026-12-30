@@ -175,6 +175,13 @@
     max-inline-size: 100%;
 }
 
+/* Long option labels must not extend an expanded notification's native
+   dropdown beyond its action row, even when the close button is in the header. */
+.notify__expanded .notify__body > .notify__actions > select {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
 .notify__expanded .notify__actions button.btn-outline,
 .notify__expanded .notify__actions button.btn-text {
     overflow-wrap: anywhere;

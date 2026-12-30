@@ -724,3 +724,57 @@ test('typing at either end of a reply action never presses the adjacent dismiss 
         assert.equal(await page.evaluate(() => notifier.firstNotify), null);
     }
 });
+
+test('long native select options remain reachable in expanded notifications', {timeout: 30000}, async t => {
+    const page = await mount(t, {width: 320, position: 'top-center', expand: true, count: 0});
+    const names = ['Retry in one minute', 'Retry once confirmation of the original request is complete'];
+    for (const width of [320, 500]) for (const fontSize of [16, 32]) for (const direction of ['ltr', 'rtl']) {
+        await page.setViewportSize({width, height: 650});
+        await page.evaluate(({fontSize, direction, names}) => {
+            document.documentElement.style.fontSize = fontSize + 'px';
+            document.documentElement.dir = direction;
+            notifier.removeAll();
+            window.actions = [];
+            const item = notifier.warning({
+                title: 'Pending changes', message: 'Please review the changes.', duration: 0, expand: true,
+                renderActions() {
+                    const group = document.createElement('div');
+                    group.className = 'notify__actions';
+                    const select = document.createElement('select');
+                    select.setAttribute('aria-label', 'Retry delay');
+                    for (const name of names) select.append(new Option(name));
+                    select.addEventListener('change', event => window.actions.push([select.value, event.isTrusted]));
+                    group.append(select);
+                    return group;
+                },
+            });
+            item.onRemoved = () => window.actions.push(['removed']);
+        }, {fontSize, direction, names});
+        const receipt = await page.locator('.notify').evaluate((element, direction) => {
+            const select = element.querySelector('select');
+            const control = select.getBoundingClientRect();
+            const card = element.getBoundingClientRect();
+            const group = select.parentElement.getBoundingClientRect();
+            const x = direction === 'ltr' ? control.right - 8 : control.left + 8;
+            const y = control.top + control.height / 2;
+            return {
+                x, y,
+                withinCard: control.left >= card.left - .5 && control.right <= card.right + .5,
+                withinGroup: control.left >= group.left - .5 && control.right <= group.right + .5,
+                arrowHit: select === document.elementFromPoint(x, y),
+                overflow: element.scrollWidth - element.clientWidth,
+                options: [...select.options].map(option => option.textContent),
+                width: control.width,
+            };
+        }, direction);
+        const label = JSON.stringify({width, fontSize, direction, receipt});
+        assert.deepEqual(receipt.options, names, label);
+        assert.ok(receipt.withinCard && receipt.withinGroup && receipt.arrowHit && receipt.overflow <= 1 && receipt.width > 20, label);
+        await page.mouse.click(receipt.x, receipt.y);
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Enter');
+        assert.deepEqual(await page.evaluate(() => window.actions), [[names[1], true]], label);
+        await page.getByRole('button', {name: 'Close notification'}).click();
+        assert.deepEqual(await page.evaluate(() => window.actions), [[names[1], true], ['removed']], label);
+    }
+});
