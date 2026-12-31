@@ -2204,3 +2204,23 @@ test('touch compatibility events cannot own a hover pause; each non-touch pointe
         else globalThis.PointerEvent = previous;
     }
 });
+
+test('removing a notification ignores the fulfilled value of an observer', async () => {
+    const notifier = new Notifier();
+    const item = notifier.simple({message: 'Done', duration: 0});
+    const operations = [];
+    const value = {};
+    const completed = Promise.resolve(value);
+    // The value became thenable after the operation had already finished.
+    value.then = resolve => { operations.push('run'); resolve(); };
+    item.onRemoved = () => completed;
+
+    try {
+        notifier.removeFirst();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(notifier.firstNotify, null);
+        assert.deepEqual(operations, []);
+    } finally {
+        notifier.destroy();
+    }
+});

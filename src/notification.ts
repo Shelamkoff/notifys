@@ -9,6 +9,18 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 const notifierRemovalHandlers = new WeakMap<Notification, OnRemovedHandler>();
 const mountedProgressHandlers = new WeakMap<INotification, () => void>();
 
+async function observeRemoval(result: unknown): Promise<void> {
+    try {
+        await result;
+    } catch (error) {
+        try {
+            await console.error('Notifys: onRemoved callback rejected', error);
+        } catch {
+            // Reporting is best-effort, including asynchronous host loggers.
+        }
+    }
+}
+
 // A CSS animation does not exist until the rendered node is connected.
 export function synchronizeMountedProgress(notification: INotification): void {
     const synchronize = mountedProgressHandlers.get(notification);
@@ -552,11 +564,7 @@ export class Notification implements INotification {
             notifyOwner?.(this);
             if (onRemoved) {
                 // Preserve synchronous throws while observing asynchronous callback failures.
-                void Promise.resolve(onRemoved(this))
-                    .catch(error => console.error('Notifys: onRemoved callback rejected', error))
-                    .catch(() => {
-                        // Reporting is best-effort, including asynchronous host loggers.
-                    });
+                void observeRemoval(onRemoved(this));
             }
         }
     }
