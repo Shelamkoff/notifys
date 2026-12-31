@@ -1119,11 +1119,11 @@ for (const width of [320, 500]) {
     });
 }
 
-for (const width of [320, 500]) {
-    test(`native date actions retain the complete segmented editor at ${width}px`, {timeout: 30000}, async t => {
+for (const width of [320, 500]) for (const fontSize of [16, 32]) {
+    test(`native date actions retain the complete segmented editor at ${width}px with ${fontSize}px text`, {timeout: 30000}, async t => {
         const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
         await page.setViewportSize({width, height: 1100});
-        for (const fontSize of [16, 32]) for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const mode of ['default', 'bounded', 'mixed', 'wide']) {
+        for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const mode of ['default', 'bounded', 'mixed', 'wide']) {
             // An authored 180px content width is included when that width
             // fits the entire action row, not a deliberately oversized editor.
             if (expand && fontSize === 32 && width === 320 && mode === 'wide') continue;
@@ -1220,11 +1220,11 @@ for (const width of [320, 500]) {
     });
 }
 
-for (const width of [320, 500]) {
-    test(`native number actions keep editing and spinner controls reachable at ${width}px`, {timeout: 30000}, async t => {
+for (const width of [320, 500]) for (const fontSize of [16, 32]) {
+    test(`native number actions keep editing and spinner controls reachable at ${width}px with ${fontSize}px text`, {timeout: 30000}, async t => {
         const page = await mount(t, {width, position: 'top-center', expand: false, count: 0});
         await page.setViewportSize({width, height: 900});
-        for (const fontSize of [16, 32]) for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const mode of ['unbounded', 'bounded', 'compact', 'mixed']) {
+        for (const direction of ['ltr', 'rtl']) for (const expand of [false, true]) for (const mode of ['unbounded', 'bounded', 'compact', 'mixed']) {
             await page.evaluate(({expand, direction, mode, fontSize}) => {
                 document.documentElement.dir = direction;
                 document.documentElement.style.fontSize = fontSize + 'px';
