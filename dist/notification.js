@@ -3,17 +3,25 @@ import { ANIMATION_FALLBACK_BUFFER_MS, copyOptions, maximumAnimationTime, normal
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const notifierRemovalHandlers = new WeakMap();
 const mountedProgressHandlers = new WeakMap();
-async function observeRemoval(result) {
+function observeResult(result, onRejected) {
+    if (result === null || (typeof result !== 'object' && typeof result !== 'function'))
+        return;
+    // Awaiting a promise from another window would resolve its value again.
+    // Observe native promises directly and assimilate custom thenables once.
     try {
-        await result;
+        Promise.prototype.then.call(result, () => { }, onRejected);
     }
-    catch (error) {
-        try {
-            await console.error('Notifys: onRemoved callback rejected', error);
-        }
-        catch {
-            // Reporting is best-effort, including asynchronous host loggers.
-        }
+    catch {
+        // Adopting inside a fresh promise also captures errors reading a custom constructor.
+        void new Promise(resolve => resolve(result)).then(() => { }, onRejected);
+    }
+}
+function reportRemovalError(error) {
+    try {
+        observeResult(console.error('Notifys: onRemoved callback rejected', error), () => { });
+    }
+    catch {
+        // Reporting is best-effort, including asynchronous host loggers.
     }
 }
 // A CSS animation does not exist until the rendered node is connected.
@@ -580,7 +588,7 @@ export class Notification {
             notifyOwner?.(this);
             if (onRemoved) {
                 // Preserve synchronous throws while observing asynchronous callback failures.
-                void observeRemoval(onRemoved(this));
+                observeResult(onRemoved(this), reportRemovalError);
             }
         }
     }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test, {beforeEach} from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {Notification, Notifier, Position} from '../dist/notify.js';
 
 class FakeClassList {
@@ -2220,6 +2221,52 @@ test('removing a notification ignores the fulfilled value of an observer', async
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(notifier.firstNotify, null);
         assert.deepEqual(operations, []);
+    } finally {
+        notifier.destroy();
+    }
+});
+
+test('foreign promises from removal callbacks and host loggers are observed only once', async t => {
+    const notifier = new Notifier();
+    const repeated = [];
+    const reports = [];
+    const failure = new Error('removal failed');
+    function completed(label) {
+        const value = {};
+        const result = runInNewContext('Promise.resolve(value)', {value});
+        value.then = resolve => { repeated.push(label); resolve(); };
+        return result;
+    }
+    t.mock.method(console, 'error', (message, error) => {
+        reports.push(error);
+        return completed('logger');
+    });
+    try {
+        notifier.simple({message: 'First', duration: 0}).onRemoved = () => completed('observer');
+        notifier.simple({message: 'Second', duration: 0}).onRemoved = () => Promise.reject(failure);
+        notifier.removeAll();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(reports, [failure]);
+        assert.deepEqual(repeated, []);
+        assert.equal(notifier.firstNotify, null);
+    } finally {
+        notifier.destroy();
+    }
+});
+
+test('a failed promise subscription is reported without interrupting removal', async t => {
+    const notifier = new Notifier();
+    const reports = [];
+    const failure = new Error('cannot observe result');
+    const result = Promise.resolve();
+    Object.defineProperty(result, 'constructor', {get() { throw failure; }});
+    t.mock.method(console, 'error', (message, error) => { reports.push(error); });
+    try {
+        notifier.simple({message: 'Observer', duration: 0}).onRemoved = () => result;
+        assert.doesNotThrow(() => notifier.removeAll());
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(reports, [failure]);
+        assert.equal(notifier.firstNotify, null);
     } finally {
         notifier.destroy();
     }

@@ -9,15 +9,23 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 const notifierRemovalHandlers = new WeakMap<Notification, OnRemovedHandler>();
 const mountedProgressHandlers = new WeakMap<INotification, () => void>();
 
-async function observeRemoval(result: unknown): Promise<void> {
+function observeResult(result: unknown, onRejected: (error: unknown) => void): void {
+    if (result === null || (typeof result !== 'object' && typeof result !== 'function')) return;
+    // Awaiting a promise from another window would resolve its value again.
+    // Observe native promises directly and assimilate custom thenables once.
     try {
-        await result;
-    } catch (error) {
-        try {
-            await console.error('Notifys: onRemoved callback rejected', error);
-        } catch {
-            // Reporting is best-effort, including asynchronous host loggers.
-        }
+        Promise.prototype.then.call(result, () => {}, onRejected);
+    } catch {
+        // Adopting inside a fresh promise also captures errors reading a custom constructor.
+        void new Promise(resolve => resolve(result)).then(() => {}, onRejected);
+    }
+}
+
+function reportRemovalError(error: unknown): void {
+    try {
+        observeResult(console.error('Notifys: onRemoved callback rejected', error), () => {});
+    } catch {
+        // Reporting is best-effort, including asynchronous host loggers.
     }
 }
 
@@ -564,7 +572,7 @@ export class Notification implements INotification {
             notifyOwner?.(this);
             if (onRemoved) {
                 // Preserve synchronous throws while observing asynchronous callback failures.
-                void observeRemoval(onRemoved(this));
+                observeResult(onRemoved(this), reportRemovalError);
             }
         }
     }
