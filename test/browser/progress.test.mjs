@@ -287,6 +287,19 @@ test('the first rendered progress frame and pre-frame pauses follow the lifetime
         for (const scenario of ['normal', 'busy-before', 'busy-after', 'in-frame', 'in-frame-busy', 'busy-at-sample', 'pause-before-frame', 'resume-before-frame', 'pause-on-connect']) {
             const owner = new Notifier('top-right');
             let item, started, pausedAt, pausedDuration = 0;
+            // Measure the focus transitions in capture, before application listeners
+            // or synchronous rendering can delay the return from focus() or blur().
+            const focus = button => {
+                document.addEventListener('focusin', () => { pausedAt = performance.now(); }, {capture: true, once: true});
+                button.focus();
+            };
+            const blur = button => {
+                document.addEventListener('focusout', () => {
+                    pausedDuration = performance.now() - pausedAt;
+                    pausedAt = undefined;
+                }, {capture: true, once: true});
+                button.blur();
+            };
             let removedAt;
             let finish;
             const removed = new Promise(resolve => { finish = resolve; });
@@ -297,7 +310,7 @@ test('the first rendered progress frame and pre-frame pauses follow the lifetime
                         const action = document.createElement('focus-at-mount');
                         const button = action.appendChild(document.createElement('button'));
                         button.textContent = 'Action';
-                        action.focusAtMount = () => { work(500); button.focus(); pausedAt = performance.now(); };
+                        action.focusAtMount = () => { work(500); focus(button); };
                         return action;
                     } : undefined,
                 });
@@ -311,13 +324,11 @@ test('the first rendered progress frame and pre-frame pauses follow the lifetime
                 if (scenario === 'busy-after') work(500);
                 if (scenario === 'pause-before-frame' || scenario === 'resume-before-frame') {
                     work(500);
-                    item.element.querySelector('button').focus();
-                    pausedAt = performance.now();
+                    const button = item.element.querySelector('button');
+                    focus(button);
                     if (scenario === 'resume-before-frame') {
                         work(200);
-                        item.element.querySelector('button').blur();
-                        pausedDuration = performance.now() - pausedAt;
-                        pausedAt = undefined;
+                        blur(button);
                     }
                 }
                 await nextFrame();
@@ -342,8 +353,10 @@ test('the first rendered progress frame and pre-frame pauses follow the lifetime
                         result.held = Boolean(item.element);
                         if (item.element) {
                             result.heldScale = read(pausedAt).scale;
-                            item.element.querySelector('button').blur();
-                            pausedDuration = performance.now() - pausedAt;
+                            const button = item.element.querySelector('button');
+                            // A host listener can occupy the same task after the countdown resumes.
+                            button.addEventListener('focusout', () => work(300), {once: true});
+                            blur(button);
                         }
                     }
                     let timeout;
